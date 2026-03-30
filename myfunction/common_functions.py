@@ -1,0 +1,574 @@
+import numpy as np
+from pathlib import Path
+import warnings
+import shutil
+import spectral
+import json
+from PIL import Image
+import matplotlib.pyplot as plt
+
+from typing import List,Union
+
+########  CONST  ##############
+A_LARGE_VALUE=float('inf')
+
+########   IO functions #######
+def save_png_multy_channels(result, output_dir="png_output"):
+    """保存为PNG，确保正确的显示"""
+    # os.makedirs(output_dir, exist_ok=True)
+    output_dir = Path(output_dir)
+    output_dir.mkdir(parents=True, exist_ok=True)
+    channels=result.shape[-1]
+    if channels>=100:
+        raise ValueError('需要修改png命名规则')
+
+    for ch in range(channels):
+        # 提取单个通道
+        channel_data = np.squeeze([result[:,:, ch]])
+        save_name=output_dir/f"channel_{ch + 1:02d}"
+        save_png(channel_data, save_name)
+
+    print(f"图像已输出为png")
+
+def save_png(result, output_name:Union[str,Path]):
+    """保存为PNG，确保正确的显示"""
+    # os.makedirs(output_dir, exist_ok=True)
+    output_name = Path(output_name)
+    # if output_name.is_dir():
+    #     output_name = output_name
+    if output_name.suffix!='.png':
+        output_name = output_name.with_suffix('.png')
+    output_dir = output_name.parent
+    output_dir.mkdir(parents=True, exist_ok=True)
+
+
+    # 方法1：使用百分位拉伸，避免异常值影响
+    p_low = np.percentile(result, 2)  # 2%分位数
+    p_high = np.percentile(result, 98)  # 98%分位数
+
+    # 防止p_low和p_high相等
+    if p_high <= p_low:
+        p_low = result.min()
+        p_high = result.max()
+
+    # 线性拉伸到0-255
+    if p_high > p_low:
+        # 裁剪到[p_low, p_high]范围
+        clipped = np.clip(result, p_low, p_high)
+        # 归一化到0-255
+        normalized = ((clipped - p_low) / (p_high - p_low) * 255).astype(np.uint8)
+    else:
+        normalized = np.zeros_like(result, dtype=np.uint8)
+
+    # 保存
+    img = Image.fromarray(normalized)
+    img.save(output_name)
+    print(f"图像已输出为png")
+
+def save_png_filter_zeros(result, output_name:Union[str,Path]):
+    """保存为PNG，确保正确的显示"""
+
+    # 过滤0值
+    mask = result != 0
+    ans=np.zeros_like(result, dtype=np.uint8)
+    if mask.any():
+        result = result[mask]
+
+    output_name = Path(output_name)
+    if output_name.suffix!='.png':
+        output_name = output_name.with_suffix('.png')
+    output_dir = output_name.parent
+    output_dir.mkdir(parents=True, exist_ok=True)
+
+
+    # 方法1：使用百分位拉伸，避免异常值影响
+    p_low = np.percentile(result, 2)  # 2%分位数
+    p_high = np.percentile(result, 98)  # 98%分位数
+
+    # 防止p_low和p_high相等
+    if p_high <= p_low:
+        p_low = result.min()
+        p_high = result.max()
+
+    # 裁剪到[p_low, p_high]范围
+    clipped = np.clip(result, p_low, p_high)
+    # 归一化到0-255
+    normalized = ((clipped - p_low) / (p_high - p_low) * 255).astype(np.uint8)
+
+    ans[mask] = normalized
+
+    # 保存
+    img = Image.fromarray(ans)
+    img.save(output_name)
+    print(f"图像已输出为png")
+
+def save_json(json_path, data):
+    with open(json_path, 'w', encoding='utf-8') as f:
+                json.dump(data, f, indent=2, ensure_ascii=False)
+
+def load_json(json_path)->list:
+    with open(json_path, 'r', encoding='utf-8') as f:
+        layout_data = json.load(f)
+        return layout_data
+
+def read_spectral_hdr_dat(hdr_name)->dict:
+    """
+    读取标准envi，.hdr与.dat
+    :param hdr_name:
+    :return:
+    """
+    dataset=spectral.open_image(hdr_name)
+    # bands=dataset.bands
+    return dataset
+
+def read_spectral_hdr_nondat(hdr_name,data_name)->dict:
+    """
+    读取非标准envi，.hdr与其他后缀数据
+    :param hdr_name:
+    :param data_name:
+    :return:
+    """
+    dataset=spectral.io.envi.open(hdr_name,data_name)
+    # bands=dataset.metadata.get('wavelength')
+    # spectral_data=dataset.load()
+    # ans={
+    #     'wavelength':bands,
+    #     'spectral_data':spectral_data
+    # }
+    return dataset
+
+
+save_variables=np.savez
+'''def save_variables(filename,**kwargs):
+    """保存多个变量到.npz文件
+
+    参数:
+        filename: 要保存的文件名（建议使用.npz扩展名）
+        **kwargs: 要保存的变量，使用键值对形式（例如：a=arr1, b=arr2）
+    """
+    np.savez(filename, **kwargs)
+'''
+
+load_variables=np.load
+'''def load_variables(filename):
+    """从.npz文件读取多个变量
+    
+    当报错：ValueError: Object arrays cannot be loaded when allow_pickle=False
+    添加 allow_pickle=True
+    即：data = np.load('your_file.npz', allow_pickle=True)
+    
+    参数:
+        filename: 要读取的文件名
+
+    返回:
+        包含所有变量的字典，使用原始变量名作为键
+    """
+    data = np.load(filename)
+
+    return data'''
+
+##########  path and files  #####################
+
+
+def copy_file(src_path, dst_path,rename=None):
+    """
+        复制文件并可选重命名
+
+        参数:
+            src_path: 源文件路径
+            dst_path: 目标目录或文件路径
+            rename: 新文件名，如为None则保留原名
+
+        返回:
+            bool: 成功返回True，失败返回False
+        """
+    try:
+        # 将路径转换为Path对象
+        src = Path(src_path)
+        dst = Path(dst_path)
+
+        # 检查源文件是否存在
+        if not src.exists():
+            print(f"错误: 源文件 '{src}' 不存在")
+            return False
+
+        # 检查源文件是否为文件
+        if not src.is_file():
+            print(f"错误: '{src}' 不是文件")
+            return False
+
+        # 确定目标文件名
+        if rename is not None:
+            target_filename = rename
+        else:
+            target_filename = src.name
+
+        # 如果dst是目录，则在目录下创建文件
+        # 如果dst是文件路径，则直接使用该路径
+        if dst.exists() and dst.is_dir():
+            target_path = dst / target_filename
+        else:
+            # 如果dst不存在，尝试创建
+            dst.mkdir(parents=True, exist_ok=True)
+            # 如果dst以目录分隔符结尾，将其视为目录
+            if str(dst).endswith('/') or str(dst).endswith('\\'):
+                dst.mkdir(parents=True, exist_ok=True)
+                target_path = dst / target_filename
+            else:
+                target_path = dst
+
+        # 复制文件
+        shutil.copy2(src, target_path)  # 使用copy2保留元数据
+
+        print(f"成功: 已复制 '{src}' 到 '{target_path}'")
+        return True
+
+    except PermissionError as e:
+        print(f"权限错误: {e}")
+        return False
+    except FileNotFoundError as e:
+        print(f"文件未找到错误: {e}")
+        return False
+    except OSError as e:
+        print(f"系统错误: {e}")
+        return False
+    except Exception as e:
+        print(f"未知错误: {e}")
+        return False
+
+def define_path(filepath:str):
+    """
+    检查path，没有则创建
+    path无‘/’结尾
+    :param filepath:
+    :return:
+    """
+    res_path = Path(filepath)
+    res_path.mkdir(parents=True, exist_ok=True)
+    # if filepath[-1]=='/'or filepath[-1]=='\\':
+    #     filepath = filepath[:-1]
+    # #    raise IOError('path must end without "/" or "\\"')
+    # if not os.path.exists(filepath):
+    #         os.makedirs(filepath)
+
+
+def list_files(folder_path, sort_by='name', reverse=False, include_ext=None,
+               exclude_ext=None, recursive=False)-> List[Path]:
+    """
+    列出文件夹中的文件，支持多种排序和过滤选项，默认排除子文件夹，需要子文件夹需在include_extensions中指明'dir'
+
+    :param folder_path: 文件夹路径
+    :param sort_by: 排序方式，'name''mtime''size''None''ctime'
+    :param reverse: 是否反向排序
+    :param include_ext: 'dir'/‘DIR'表示只要子文件夹，包含的文件扩展名列表，自动规范化，可以接受大写、无点，eg:'.fsp'
+    :param exclude_ext: 排除的文件扩展名列表，自动规范化，可以接受大写、无点，eg:'.fsp'
+    :param recursive: 是否递归搜索子文件夹，默认为False
+    :return: <list>path对象
+    """
+    # 创建path对象
+    dir_path = Path(folder_path).resolve()
+
+    if not dir_path.exists():
+        raise ValueError(f"文件夹 '{folder_path}' 不存在！")
+
+    if not dir_path.is_dir():
+        raise ValueError(f"'{folder_path}' 不是文件夹！")
+
+    # if include_ext is not List:
+    #     include_ext = [include_ext]
+
+    # 规范化扩展名列表
+    if isinstance(include_ext, str):
+        include_ext = [include_ext]
+    if isinstance(exclude_ext, str):
+        exclude_ext = [exclude_ext]
+    if include_ext:
+        include_ext = {ext.lower() if ext.startswith('.') else f'.{ext.lower()}' for ext in include_ext}
+    if exclude_ext:
+        exclude_ext = {ext.lower() if ext.startswith('.') else f'.{ext.lower()}' for ext in exclude_ext}
+
+    # 是否递归
+    if recursive:
+        files = list(dir_path.rglob('*'))
+    else:
+        files = list(dir_path.glob('*'))
+
+    # 按输入过滤所需文件
+    ans_files = []
+    for file_path in files:
+        ext = file_path.suffix.lower()
+        if ext == '':
+            ext='.dir'
+        if include_ext and ext not in include_ext:
+            continue
+        if exclude_ext and ext in exclude_ext:
+            continue
+        ans_files.append(file_path)
+
+    # 排序
+    if sort_by == "name":
+        ans_files.sort(key=lambda x: x.name, reverse=reverse)
+    elif sort_by == "size":
+        ans_files.sort(key=lambda x: x.stat().st_size, reverse=reverse)
+    elif sort_by == "ctime":
+        ans_files.sort(key=lambda x: x.stat().st_ctime, reverse=reverse)
+    else:
+        warnings.warn("sort_by参数是 'name', 'size', 'ctime' 或 None, 当前参数非法，安'name'排序",UserWarning)
+
+    return ans_files
+
+def read_mat2dict(matpath):
+    if Path(matpath).is_file() is False:
+        raise ValueError(f"mat not found '{matpath}'")
+    import scipy.io as scio
+        # 文件filename
+    return scio.loadmat(matpath)
+
+
+
+##########  visualize  #####################
+def show_with_plt(data):
+    if np.sum(data) == 0:
+        raise ValueError('data is empty')
+    # 方法1：使用百分位拉伸，避免异常值影响
+    p_low = np.percentile(data, 2)  # 2%分位数
+    p_high = np.percentile(data, 98)  # 98%分位数
+
+    # 防止p_low和p_high相等
+    if p_high <= p_low:
+        p_low = data.min()
+        p_high = data.max()
+
+    # 线性拉伸到0-255
+    # 裁剪到[p_low, p_high]范围
+    clipped = np.clip(data, p_low, p_high)
+    # 归一化到0-255
+    normalized = ((clipped - p_low) / (p_high - p_low) * 255).astype(np.uint8)
+
+    plt.matshow(normalized, cmap='gray')
+    plt.colorbar(label='强度值')
+    plt.title('灰度图像')
+    plt.xlabel('X轴')
+    plt.ylabel('Y轴')
+    plt.show()
+
+
+def show_with_plt_filter_zeros(data,title='灰度图像'):
+    if np.sum(data) == 0:
+        raise ValueError('data is empty')
+    # 过滤0值
+    mask = data != 0
+    ans=np.zeros_like(data, dtype=np.uint8)
+    if mask.any():
+        data = data[mask]
+    # 方法1：使用百分位拉伸，避免异常值影响
+    p_low = np.percentile(data, 2)  # 2%分位数
+    p_high = np.percentile(data, 98)  # 98%分位数
+
+    # 防止p_low和p_high相等
+    if p_high <= p_low:
+        p_low = data.min()
+        p_high = data.max()
+
+    # 线性拉伸到0-255
+    # 裁剪到[p_low, p_high]范围
+    clipped = np.clip(data, p_low, p_high)
+    # 归一化到0-255
+    normalized = ((clipped - p_low) / (p_high - p_low) * 255).astype(np.uint8)
+    ans[mask] = normalized
+
+
+    plt.matshow(ans, cmap='gray')
+    plt.colorbar(label='强度值')
+    plt.title(title)
+    plt.xlabel('X轴')
+    plt.ylabel('Y轴')
+    plt.show()
+
+##########  other  #####################
+def find_index(arr, value):
+    arr = np.abs(arr-value)
+    return np.unravel_index(np.argmin(arr), arr.shape)
+
+
+def filter_arrays_by_threshold(values, indexes, n, func):
+    """
+    高效过滤值大于n的元素及其下标
+
+    参数:
+    values -- 原始值数组
+    indexes -- 原始下标数组（与values一一对应）
+    n -- 阈值
+    func -- func(value,n)，True时选中
+
+    返回:
+    new_values -- 值大于n的子数组
+    new_indices -- 对应值的下标子数组
+    """
+    # 同时过滤值和下标，使用列表推导式
+    new_values = []
+    new_indices = []
+    for val, idx in zip(values, indexes):
+        if func(val, n):
+            new_values.append(val)
+            new_indices.append(idx)
+
+    return new_values, new_indices
+
+
+########  wraps    ########
+
+import time
+from functools import wraps
+
+
+def retry(max_attempts=3, delay=0, backoff=0, exceptions=(Exception,)):
+    """
+    重试装饰器，将需要重试的
+    :param max_attempts: 最大尝试次数
+    :param delay: 初始延迟时间（秒）
+    :param backoff: 延迟时间倍数
+    :param exceptions: 需要重试的异常类型
+
+    示例：
+    @retry(max_attempts=3, delay=2, exceptions=(ConnectionError, IOError))
+    def read_fsp_file(filepath):
+        # 你的读取代码
+        result = read_data(filepath)
+        return result
+    """
+
+    def decorator(func):
+        @wraps(func)
+        def wrapper(*args, **kwargs):
+            attempts = 0
+            current_delay = delay
+            last_exception = None
+
+            while attempts < max_attempts:
+                try:
+                    return func(*args, **kwargs)
+                except exceptions as e:
+                    attempts += 1
+                    last_exception = e
+
+                    if attempts == max_attempts:
+                        raise  # 达到最大尝试次数，抛出异常
+
+                    print(f"尝试 {attempts}/{max_attempts} 失败: {e}")
+                    print(f"等待 {current_delay} 秒后重试...")
+                    time.sleep(current_delay)
+                    current_delay *= backoff  # 指数退避
+
+            raise last_exception
+
+        return wrapper
+
+    return decorator
+
+####### plt settings  ########
+import matplotlib.font_manager as fm
+from matplotlib import rcParams
+
+# 方案1A：使用系统自带的中文字体（通用方法）
+def setup_chinese_font():
+    """设置中文字体支持"""
+    # 方法1：尝试设置多种中文字体
+    chinese_fonts = [
+        'SimHei',  # 黑体
+        'Microsoft YaHei',  # 微软雅黑
+        'FangSong',  # 仿宋
+        'KaiTi',  # 楷体
+        'STSong',  # 华文宋体
+        'STKaiti',  # 华文楷体
+        'SimSun',  # 宋体
+        'Arial Unicode MS',  # Mac/Linux
+        'DejaVu Sans',  # Linux
+        'WenQuanYi Micro Hei'  # Linux文泉驿微米黑
+    ]
+
+    # 检查系统可用的字体
+    available_fonts = [f.name for f in fm.fontManager.ttflist]
+
+    for font_name in chinese_fonts:
+        if font_name in available_fonts:
+            rcParams['font.sans-serif'] = [font_name]
+            rcParams['axes.unicode_minus'] = False  # 正常显示负号
+            print(f"已设置中文字体: {font_name}")
+            return True
+
+    print("警告: 未找到合适的中文字体，使用默认字体")
+    return False
+
+
+def wavenumber_to_wavelength(wavenumber, unit='um', wavenumber_unit='cm'):
+    """
+    将波数转换为波长，支持标量和向量输入
+
+    参数:
+    wavenumber: 波数值或数组（标量、列表、numpy数组等）
+    unit: 输出波长单位，可选 'cm'、'm'、'nm'、'μm'
+    wavenumber_unit: 输入波数单位，可选 'cm' (cm⁻¹) 或 'm' (m⁻¹)
+
+    返回:
+    波长（指定单位），与输入保持相同维度
+
+    示例:
+    wavenumber_to_wavelength([1000, 2000, 3000], 'μm')
+    array([10.,  5.,  3.33333333])
+    wavenumber_to_wavelength(1000, 'μm')
+    10.0
+    """
+    # 定义单位转换因子字典
+    wavelength_conversion = {
+        'cm': 1,  # 厘米
+        'm': 100,  # 米
+        'nm': 1e7,  # 纳米
+        'um': 1e4  # 微米
+    }
+
+    # 检查输入单位是否支持
+    if unit not in wavelength_conversion:
+        raise ValueError(f"不支持的波长单位: {unit}。请选择 {list(wavelength_conversion.keys())}")
+
+    if wavenumber_unit not in ['cm', 'm']:
+        raise ValueError("波数单位必须是 'cm' (cm⁻¹) 或 'm' (m⁻¹)")
+
+    # 将输入转换为numpy数组以便进行向量化运算
+    wavenumber_array = np.asarray(wavenumber, dtype=float)
+
+    # 检查输入是否有效
+    if np.any(wavenumber_array <= 0):
+        raise ValueError("所有波数值必须为正数")
+
+    # 将波数统一转换为cm⁻¹
+    if wavenumber_unit == 'm':
+        wavenumber_array = wavenumber_array / 100  # m⁻¹ 转换为 cm⁻¹
+
+    # 计算波长（厘米）
+    wavelength_cm = 1.0 / wavenumber_array
+
+    # 转换到指定单位
+    wavelength = wavelength_cm * wavelength_conversion[unit]
+
+    # 如果输入是标量，返回标量；否则返回数组
+    if np.isscalar(wavenumber):
+        return wavelength.item() if hasattr(wavelength, 'item') else wavelength
+    return wavelength
+
+
+
+# 示例用法
+if __name__ == "__main__":
+    list1=list_files(r'D:\project\python\stitch\data',recursive=True,include_ext='dir')
+    print(list1)
+    # values = [10, 25, 5, 30, 15, 40]
+    # indices = [0, 1, 2, 3, 4, 5]
+    # n = 20
+    #
+    # new_values, new_indices = filter_arrays_by_threshold(values, indices, n)
+    #
+    # print("新的值数组:", new_values)  # 输出: [25, 30, 40]
+    # print("新的下标数组:", new_indices)  # 输出: [1, 3, 5]
+
+

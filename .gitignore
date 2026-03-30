@@ -1,0 +1,27 @@
+# 字节码
+__pycache__/
+*.pyc
+
+# 虚拟环境
+venv/
+env/
+.venv/
+
+# IDE 配置（可选，如果团队都用 PyCharm 可以保留）
+.idea/
+.vscode/
+
+# 数据与模型文件（根据实际情况调整）
+data/
+board_data/
+*.pkl
+*.h5
+*.pt
+
+# 日志与输出
+checkpoints/
+outputs/
+*.log
+
+# 其他
+.DS_Store

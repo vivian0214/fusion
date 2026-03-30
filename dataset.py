@@ -1,0 +1,185 @@
+import numpy as np
+import torch
+from torch.utils.data import Dataset,DataLoader
+import cv2
+import random
+
+class _PansharpeningDataset(Dataset):
+    """全色锐化数据集，支持Wald协议"""
+
+    def __init__(self, data_list=None, transform=None, training=True,
+                 use_wald=True, scale=4, wald_method='bicubic',pan_method=None, data_channel=9,read_func=None):
+        """
+        data_list与read_func对应，hr、lr、pan，usewald时只需要hr
+        Args:
+            data_list: 数据list，一个item对应一组数据，应是可迭代对象
+            transform: 数据增强函数，train only
+            training: 训练数据标志
+            use_wald:  是否使用Wald协议生成数据
+            scale:  Wald协议中的降采样比例
+            wald_method:  Wald协议中的下采样方法，默认bicubic，可选gaussian
+            pan_method:  wald计算pan，默认各通道平均值，pan_method(
+            data_channel: 多光谱数据通道数
+            read_func: data_list[idx]的读入函数，read_func(data_list[idx]): hr (wald) 或 lr, pan, hr (none wald)，格式应为ndarray[c,h,w]
+        """
+
+        self.data_list = data_list
+        self.transform = transform
+        self.training = training
+        self.use_wald = use_wald
+        self.pan_method = pan_method
+        self.scale = scale
+        self.wald_method = wald_method
+        self.data_channel=data_channel
+        self.read_func = read_func
+
+    def __len__(self):
+        return len(self.data_list)
+
+    def __getitem__(self, idx):
+        """
+        获取一个数据，数据增强
+        Args:
+            idx:
+
+        Returns: lr[C,w,h], pan[1,W,H], hr[C,W,H]
+
+        """
+        # 读取lr, pan, hr
+        if self.use_wald:
+            # Wald协议：从HR MS生成LR MS
+            hr= self.read_func(self.data_list[idx])
+            lr,pan=self._wald(hr)
+        else:
+            # 直接读取LR HR pan
+            lr, pan, hr=self.read_func(self.data_list[idx])
+
+        C, H, W = hr.shape
+
+        if C != self.data_channel:
+            raise ValueError(f'hr size:{hr.shape[-1]} not equal to data_channel:{self.data_channel}')
+
+        if len(pan.shape) == 2: # 维度统一
+            pan = pan[np.newaxis, ...]
+
+        # 归一化
+        lr = self._normalize(lr)
+        pan = self._normalize(pan)
+        hr = self._normalize(hr)
+
+        # 直方图匹配
+        # pan = self._match_histogram(pan, lr_ms)
+
+        # 数据增强
+        if self.transform and self.training:
+            lr, pan, hr = self.transform(
+                lr, pan, hr
+            )
+
+        # 转换为tensor
+        lr = torch.FloatTensor(lr)
+        pan = torch.FloatTensor(pan)
+        hr = torch.FloatTensor(hr)
+
+        return lr, pan, hr
+
+    def _wald(self, hr:np.ndarray):
+        """
+        根据wald规则下采样，默认双三次下采样lr，平均求pan
+        Args:
+            hr: [C,H,W]
+
+        Returns:
+            lr: 低分辨率多光谱图像 [C, H/scale, W/scale]
+            pan: 全色图像 [C, H/scale, W/scale]
+
+        """
+        C, H, W = hr.shape
+        if self.wald_method == 'gaussian':
+            # 高斯模糊+下采样
+            sigma = self.scale / np.pi
+            lr_ms = np.zeros((C, H // self.scale, W // self.scale))
+            for c in range(C):
+                # 使用 OpenCV 的高斯模糊替代 scipy
+                blurred = cv2.GaussianBlur(hr[c], (0, 0), sigmaX=sigma)
+                lr_ms[c] = blurred[::self.scale, ::self.scale]
+        else:
+            # 双三次下采样
+            lr_ms = np.zeros((C, H // self.scale, W // self.scale))
+            for c in range(C):
+                lr_ms[c] = cv2.resize(hr[c], (W // self.scale, H // self.scale),
+                                      interpolation=cv2.INTER_CUBIC)
+        if self.pan_method is None:
+            pan=np.mean(hr,axis=0)
+        else:
+            pan = self.pan_method(hr)
+
+        return lr_ms,pan
+
+    @staticmethod
+    def _normalize(img):
+        """归一化到[0, 1]范围"""
+        img = img.astype(np.float32)
+        img_min = img.min()
+        img_max = img.max()
+        if img_max > img_min:
+            img = (img - img_min) / (img_max - img_min)
+        return img
+
+
+def get_loaders(config):
+    """获取训练和验证数据加载器"""
+    if config.split_data:  # 比例f划分测试训练
+        # print(type(config.train_hr_dir), config.train_hr_dir)
+        # hr_dir=config.train_hr_dir
+        data_list = config.list_func(config.train_hr_dir)
+        train_data_list, val_data_list = _split_data(data_list, config.split_factor)
+    else:
+        if config.val_hr_dir is None: raise ValueError('none split need val_hr_dir')
+        train_data_list = config.list_func(config.train_hr_dir)
+        val_data_list = config.list_func(config.train_hr_dir)
+
+    # 创建Dataset
+    train_dataset = _PansharpeningDataset(
+        data_list=train_data_list, transform=config.transform, training=True,
+        use_wald=config.use_wald, scale=config.wald_scale, wald_method=config.wald_method, pan_method=config.pan_method,
+        data_channel=config.ms_channels, read_func=config.read_func
+    )
+    val_dataset = _PansharpeningDataset(
+        data_list=val_data_list, transform=config.transform, training=False,
+        use_wald=config.use_wald, scale=config.wald_scale, wald_method=config.wald_method, pan_method=config.pan_method,
+        data_channel=config.ms_channels, read_func=config.read_func
+    )
+
+    train_loader = DataLoader(
+        train_dataset,
+        batch_size=config.train_batch_size,
+        shuffle=True,
+        num_workers=config.num_workers,
+        pin_memory=True,
+        drop_last=True
+    )
+    val_loader = DataLoader(
+        val_dataset,
+        batch_size=config.val_batch_size,
+        shuffle=False,
+        num_workers=config.num_workers,
+        pin_memory=True
+    )
+
+    return train_loader, val_loader
+
+def _split_data(data_list, split_factor):
+    # data_list = list_files(config.train_hr_dir, include_ext='mat', recursive=True)
+    # print(f'found {len(data_list)} data')
+    # indices = np.random.permutation(len(data_list))
+    random.shuffle(data_list)
+    # 计算分割点
+    split_point = int(len(data_list) * split_factor)
+
+    # 获取对应元素
+    test_data_list = data_list[:split_point]
+    train_data_list = data_list[split_point:]
+    print(f'train num: {len(train_data_list)}')
+    print(f'test num: {len(test_data_list)}')
+    return train_data_list, test_data_list
