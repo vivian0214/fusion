@@ -121,7 +121,7 @@ def read_spectral_hdr_dat(hdr_name)->dict:
     # bands=dataset.bands
     return dataset
 
-def read_spectral_hdr_nondat(hdr_name,data_name)->dict:
+def read_spectral_hdr_nondat(hdr_name,data_name):
     """
     读取非标准envi，.hdr与其他后缀数据
     :param hdr_name:
