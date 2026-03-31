@@ -19,7 +19,7 @@ class Config(dict):
     log_dir = "board_data"  # tensorboard 路径
     save_interval = 10  # 每隔多少epoch保存一次
     save_dir = root_path+"/checkpoints"  # 保存点路径
-    resume = False  # 是否从指定检查点恢复
+    resume = True  # 是否从指定检查点恢复
     # 初始化使用的参数
     start_ckp = None
 
@@ -64,7 +64,7 @@ class Config(dict):
     transform = None  # 数据增强函数
     split_data=True  # 训练数据与测试数据放一起
     split_factor=0.1  # 测试训练比例
-    patch_size=128  # 图块大小
+    # patch_size=128  # 图块大小
 
     # need_channel=4  测试后可删
     # sp_chose_method=None  测试后可删
