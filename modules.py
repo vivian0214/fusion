@@ -29,36 +29,6 @@ class ShallowExtraction(nn.Module):
         return feat_pan, feat_ms  # 返回两个特征
 
 
-# class ChannelSelfAttention(nn.Module):
-#     """在通道维度上计算自注意力，适合光谱通道数较少的情况"""
-#     def __init__(self, dim, num_heads=4, qkv_bias=True):
-#         super().__init__()
-#         self.num_heads = num_heads
-#         self.dim = dim
-#         self.head_dim = dim // num_heads
-#         self.scale = self.head_dim ** -0.5
-#
-#         self.qkv = nn.Linear(dim, dim * 3, bias=qkv_bias)
-#         self.proj = nn.Linear(dim, dim)
-#
-#     def forward(self, x):
-#         B, C, H, W = x.shape
-#         # 将空间维度合并，得到 (B, C, N) 其中 N=H*W
-#         x = x.view(B, C, -1).permute(0, 2, 1)  # (B, N, C)
-#         N = x.shape[1]
-#
-#         qkv = self.qkv(x).reshape(B, N, 3, self.num_heads, self.head_dim).permute(2, 0, 3, 1, 4)
-#         q, k, v = qkv[0], qkv[1], qkv[2]  # (B, num_heads, N, head_dim)
-#
-#         # 在通道维度上计算注意力，即对head_dim进行点积（每个头内部）
-#         attn = (q @ k.transpose(-2, -1)) * self.scale  # (B, num_heads, N, N)
-#         attn = attn.softmax(dim=-1)
-#
-#         x = (attn @ v).transpose(1, 2).reshape(B, N, C)
-#         x = self.proj(x)
-#         x = x.permute(0, 2, 1).reshape(B, C, H, W)  # 恢复为 (B, C, H, W)
-#         return x
-
 class ChannelTransformerBlock(nn.Module):
     """包含窗口自注意力和MLP的Transformer块"""
     def __init__(self, dim, num_heads, window_size=8, mlp_ratio=4., qkv_bias=True):
@@ -158,32 +128,6 @@ class WindowSelfAttention(nn.Module):
         if pad_h > 0 or pad_w > 0:
             x = x[:, :, :H, :W]
         return x
-
-# class ChannelTransformerBlock(nn.Module):
-#     """一个Transformer块，包含通道自注意力和MLP"""
-#     def __init__(self, dim, num_heads, mlp_ratio=4., qkv_bias=True):
-#         super().__init__()
-#         self.norm1 = nn.LayerNorm(dim)
-#         self.attn = ChannelSelfAttention(dim, num_heads, qkv_bias)
-#         self.norm2 = nn.LayerNorm(dim)
-#         mlp_hidden_dim = int(dim * mlp_ratio)
-#         self.mlp = nn.Sequential(
-#             nn.Linear(dim, mlp_hidden_dim),
-#             nn.GELU(),
-#             nn.Linear(mlp_hidden_dim, dim)
-#         )
-#
-#     def forward(self, x):
-#         B, C, H, W = x.shape
-#         # 保存原始形状，因为LayerNorm需要(N, C)
-#         x_ln = x.permute(0, 2, 3, 1).reshape(B * H * W, C)  # (BHW, C)
-#         x_ln = self.norm1(x_ln).reshape(B, H, W, C).permute(0, 3, 1, 2)  # (B, C, H, W)
-#         x = x + self.attn(x_ln)
-#         # MLP部分也需要处理形状
-#         x_ln2 = x.permute(0, 2, 3, 1).contiguous().reshape(B * H * W, C)
-#         x_ln2 = self.norm2(x_ln2).reshape(B, H, W, C).permute(0, 3, 1, 2)
-#         x = x + self.mlp(x_ln2.permute(0, 2, 3, 1).reshape(B * H * W, C)).reshape(B, H, W, C).permute(0, 3, 1, 2)
-#         return x
 
 
 class CrossAttentionDecoder(nn.Module):

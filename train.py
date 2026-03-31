@@ -5,7 +5,7 @@ import torch.optim as optim
 from torch.utils.data import DataLoader, random_split
 from torch.utils.tensorboard import SummaryWriter
 from config import Config
-from dataset import get_loaders
+from dataset import get_train_loaders
 from model import PansharpeningNet
 from loss import SpectralFocusedLoss
 import os
@@ -175,7 +175,7 @@ def train(config):
     """主训练流程"""
     # 1. 初始化
     writer = setup_logger(config)
-    train_loader, val_loader = get_loaders(config)
+    train_loader, val_loader = get_train_loaders(config)
     model, criterion, optimizer, scheduler = setup_model(config)
     os.makedirs(config.save_dir, exist_ok=True)
 
@@ -270,6 +270,7 @@ def train(config):
 
         # 更新学习率
         scheduler.step()
+
 
     writer.close()
     print("Training finished!")

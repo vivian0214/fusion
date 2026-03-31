@@ -57,7 +57,7 @@ class _PansharpeningDataset(Dataset):
         C, H, W = hr.shape
 
         if C != self.data_channel:
-            raise ValueError(f'hr size:{hr.shape[-1]} not equal to data_channel:{self.data_channel}')
+            raise ValueError(f'hr size:{hr.shape[0]} not equal to data_channel:{self.data_channel}')
 
         if len(pan.shape) == 2: # 维度统一
             pan = pan[np.newaxis, ...]
@@ -127,7 +127,7 @@ class _PansharpeningDataset(Dataset):
         return img
 
 
-def get_loaders(config):
+def get_train_loaders(config):
     """获取训练和验证数据加载器"""
     if config.split_data:  # 比例f划分测试训练
         # print(type(config.train_hr_dir), config.train_hr_dir)
@@ -168,6 +168,28 @@ def get_loaders(config):
     )
 
     return train_loader, val_loader
+
+def get_test_loaders(config):
+    """获取可视化测试加载器"""
+    test_data_list = config.list_func(config.train_hr_dir)
+
+    # 创建Dataset
+    test_dataset = _PansharpeningDataset(
+        data_list=test_data_list, transform=config.transform, training=True,
+        use_wald=config.use_wald, scale=config.wald_scale, wald_method=config.wald_method, pan_method=config.pan_method,
+        data_channel=config.ms_channels, read_func=config.read_func
+    )
+
+    test_loader = DataLoader(
+        test_dataset,
+        batch_size=config.train_batch_size,
+        shuffle=True,
+        num_workers=config.num_workers,
+        pin_memory=True,
+        drop_last=True
+    )
+
+    return test_loader
 
 def _split_data(data_list, split_factor):
     # data_list = list_files(config.train_hr_dir, include_ext='mat', recursive=True)

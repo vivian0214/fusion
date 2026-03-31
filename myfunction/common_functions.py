@@ -169,6 +169,45 @@ load_variables=np.load
 
 ##########  path and files  #####################
 
+def move_file(src, dst_dir):
+    """
+    智能移动文件/文件夹，自动处理重名
+
+    Args:
+        src: 源文件或文件夹路径
+        dst_dir: 目标目录
+    """
+    src = Path(src)
+    dst_dir = Path(dst_dir)
+
+    # 确保目标目录存在
+    dst_dir.mkdir(parents=True, exist_ok=True)
+
+    # 获取目标完整路径
+    dst = dst_dir / src.name
+
+    # 如果目标不存在，直接移动
+    if not dst.exists():
+        shutil.move(str(src), str(dst))
+        print(f"移动成功: {src} -> {dst}")
+        return dst
+
+    # 处理重名
+    stem = src.stem  # 文件名（不含扩展名）
+    suffix = src.suffix  # 扩展名
+
+    counter = 1
+    while True:
+        new_name = f"{stem}_{counter}{suffix}"
+        dst = dst_dir / new_name
+        if not dst.exists():
+            break
+        counter += 1
+
+    shutil.move(str(src), str(dst))
+    print(f"文件已重命名并移动: {dst}")
+    return dst
+
 
 def copy_file(src_path, dst_path,rename=None):
     """
@@ -218,9 +257,27 @@ def copy_file(src_path, dst_path,rename=None):
                 target_path = dst
 
         # 复制文件
-        shutil.copy2(src, target_path)  # 使用copy2保留元数据
 
-        print(f"成功: 已复制 '{src}' 到 '{target_path}'")
+        if not target_path.exists():
+            shutil.copy2(src, target_path)  # 使用copy2保留元数据
+            return True
+
+        # 处理重名
+        stem = src.stem  # 文件名（不含扩展名）
+        suffix = src.suffix  # 扩展名
+        dst_dir = target_path.parent
+
+        counter = 1
+        while True:
+            new_name = f"{stem}_{counter}{suffix}"
+            dst = dst_dir / new_name
+            if not dst.exists():
+                break
+            counter += 1
+
+        shutil.copy2(str(src), str(dst))
+
+        print(f"成功: 已复制 '{src}' 到 '{dst}'")
         return True
 
     except PermissionError as e:
@@ -415,6 +472,103 @@ def filter_arrays_by_threshold(values, indexes, n, func):
 
     return new_values, new_indices
 
+
+def myrandom_iter(list_len: int, groupnum: int, repeat_flag: bool = False,contain_rest:bool=False) -> np.ndarray:
+    """
+    将列表下标随机分组，返回二维数组，每行为一组下标。
+
+    参数:
+        list_len: 原始列表的长度
+        groupnum: 每组包含的元素个数
+        repeat_flag: 是否允许重复采样以凑齐最后一组
+                    False: 丢弃多余元素（最后一组可能小于groupnum）
+                    True:  从已有元素中随机采样（可重复）凑齐groupnum个元素
+
+    返回:
+        np.ndarray: 形状为 (组数, groupnum) 的二维数组，每行是一组下标
+                    若 repeat_flag=False 且多余元素被丢弃，最后一组可能不足 groupnum，
+                    此时返回的数组形状为 (组数, ) 的object数组，每个元素为list。
+                    为保持统一，当所有组都满时返回规则的二维数组。
+    """
+    if list_len <= 0 or groupnum <= 0:
+        return np.array([], dtype=np.int64)
+
+    # 生成所有下标
+    indices = list(range(list_len))
+    # 随机打乱
+    np.random.shuffle(indices)
+
+    # 计算完整组的数量
+    full_groups = list_len // groupnum
+    remainder = list_len % groupnum
+
+    result_groups = []
+
+    # 处理完整的组
+    for i in range(full_groups):
+        start = i * groupnum
+        group = indices[start:start + groupnum]
+        group.sort()
+        result_groups.append(group)
+
+    # 处理剩余元素
+    if remainder > 0:
+        remaining = indices[full_groups * groupnum:]
+
+        if repeat_flag:
+            # 需要凑齐一组：从所有元素中随机采样（可重复），补足到groupnum个
+            # 注意：这里采样包括所有原元素，但不改变原始顺序约束（因为下标本身已随机）
+            needed = groupnum - remainder
+            # 从所有下标中随机选择 needed 个（可重复）
+            extra_indices = np.random.choice(indices, size=needed, replace=True).tolist()
+            # 剩余元素 + 额外采样元素组成最后一组
+            last_group = remaining + extra_indices
+            last_group.sort()
+            result_groups.append(last_group)
+        else:
+            # 丢弃模式：剩余元素作为最后一组（不足groupnum）
+            if remaining and contain_rest:
+                result_groups.append(remaining)
+
+    # 转换为numpy数组，处理可能的不规则形状
+    if all(len(g) == groupnum for g in result_groups):
+        # 所有组长度一致，返回规则的二维数组
+        return np.array(result_groups, dtype=np.int64)
+    else:
+        # 存在长度不一致的组，返回object数组
+        return np.array(result_groups, dtype=object)
+
+def crop_blocks(H,W, block_size=256,last_flag=True):
+    """
+    从图像中提取不重叠的 block_size x block_size 图块。
+    参数:
+        data: numpy数组，形状 (H, W, C)
+        block_size: int，正方形块边长
+        last_flag: True时保留最后一块，False舍弃多余部分
+    返回:
+        blocks: numpy数组，形状 (num_blocks, block_size, block_size, C)
+            block:[h_start,h_end,w_start,w_end]
+    """
+    h_blocks = H // block_size
+    w_blocks = W // block_size
+    blocks = []
+    for i in range(h_blocks):
+        row_start = i * block_size
+        row_end = row_start + block_size
+        for j in range(w_blocks):
+            col_start = j * block_size
+            col_end = col_start + block_size
+            if row_end > H or col_end > W:
+                if last_flag is False:
+                    continue
+                else:
+                    row_end = H if row_end > H else row_end
+                    col_end = W if col_end > W else col_end
+                    row_start=row_end-block_size
+                    col_start=col_end-block_size
+            blocks.append([row_start, row_end, col_start, col_end])
+
+    return np.array(blocks)
 
 ########  wraps    ########
 

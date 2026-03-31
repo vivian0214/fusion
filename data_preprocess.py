@@ -3,7 +3,7 @@
 """
 
 # chikusei
-from myfunction.common_functions import read_spectral_hdr_nondat,myrandom_iter,crop_blocks,save_variables
+from myfunction.common_functions import read_spectral_hdr_nondat,myrandom_iter,crop_blocks,save_variables,list_files,copy_file
 import numpy as np
 
 def cut_chikusei():
@@ -33,4 +33,32 @@ def test_chiku():
     hr=data['hr']
     print(hr.shape)
 
-test_chiku()
+# test_chiku()
+import random
+
+def make_data_721():
+    datapath=r'D:\project\python\fusion\data\more'
+    test_path=r'D:\project\python\fusion\data\test'
+    train_path=r'D:\project\python\fusion\data\train'
+    val_path=r'D:\project\python\fusion\data\val'
+    data_list=list_files(datapath,exclude_ext='dir',recursive=True)
+
+    random.shuffle(data_list)
+
+    # 计算分割点
+    split_point1 = int(len(data_list) * 0.1)
+    split_point2 = int(len(data_list) * 0.3)
+
+    # 获取对应元素
+    test_data_list = data_list[:split_point1]
+    val_data_list = data_list[split_point1:split_point2]
+    train_data_list = data_list[split_point2:]
+
+    for path in test_data_list:
+        copy_file(path,test_path)
+    for path in val_data_list:
+        copy_file(path,val_path)
+    for path in train_data_list:
+        copy_file(path,train_path)
+
+make_data_721()
