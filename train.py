@@ -269,6 +269,7 @@ def train(config):
                 'scheduler_state_dict': scheduler.state_dict(),
                 'train_loss': train_loss,
                 'val_loss': val_loss,
+                'best_val_loss': best_val_loss,
             }
             save_checkpoint(epoch_checkpoint, os.path.join(config.save_dir, f'epoch_{epoch + 1}.pth'))
 
