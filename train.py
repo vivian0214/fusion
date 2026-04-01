@@ -179,7 +179,7 @@ def train(config):
     model, criterion, optimizer, scheduler = setup_model(config)
     os.makedirs(config.save_dir, exist_ok=True)
     # 指定模型初始化
-    if config.start_ckp is True and config.start_ckp is not None:
+    if config.start_ckp is True and os.path.isfile(config.start_ckp):
         checkpoint = torch.load(config.start_ckp, map_location=config.device)
         model.load_state_dict(checkpoint['model_state_dict'])
         print(f"Initial model with {config.start_ckp}")
@@ -189,16 +189,15 @@ def train(config):
     start_epoch = 0
 
     # 恢复训练
-    if config.resume and config.resume_ckp is not None:
-        if config.start_ckp and os.path.isfile(config.start_ckp):
-            print(f"Resuming from checkpoint {config.start_ckp}")
-            checkpoint = torch.load(config.start_ckp, map_location=config.device)
-            model.load_state_dict(checkpoint['model_state_dict'])
-            optimizer.load_state_dict(checkpoint['optimizer_state_dict'])
-            scheduler.load_state_dict(checkpoint['scheduler_state_dict'])
-            start_epoch = checkpoint['epoch'] + 1
-            best_val_loss = checkpoint.get('best_val_loss', float('inf'))
-            print(f"Resumed from epoch {start_epoch}, best val loss: {best_val_loss:.4f}")
+    if config.resume and os.path.isfile(config.resume_ckp):
+        print(f"Resuming from checkpoint {config.start_ckp}")
+        checkpoint = torch.load(config.start_ckp, map_location=config.device)
+        model.load_state_dict(checkpoint['model_state_dict'])
+        optimizer.load_state_dict(checkpoint['optimizer_state_dict'])
+        scheduler.load_state_dict(checkpoint['scheduler_state_dict'])
+        start_epoch = checkpoint['epoch'] + 1
+        best_val_loss = checkpoint.get('best_val_loss', float('inf'))
+        print(f"Resumed from epoch {start_epoch}, best val loss: {best_val_loss:.4f}")
 
     # # 可选：记录模型结构
     # dummy_pan = torch.randn(1, config.pan_channels, 256, 256).to(config.device)
