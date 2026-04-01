@@ -190,8 +190,8 @@ def train(config):
 
     # 恢复训练
     if config.resume and os.path.isfile(config.resume_ckp):
-        print(f"Resuming from checkpoint {config.start_ckp}")
-        checkpoint = torch.load(config.start_ckp, map_location=config.device)
+        print(f"Resuming from checkpoint {config.resume_ckp}")
+        checkpoint = torch.load(config.resume_ckp, map_location=config.device)
         model.load_state_dict(checkpoint['model_state_dict'])
         optimizer.load_state_dict(checkpoint['optimizer_state_dict'])
         scheduler.load_state_dict(checkpoint['scheduler_state_dict'])

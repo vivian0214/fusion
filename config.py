@@ -21,7 +21,7 @@ class Config(dict):
     save_dir = root_path+"/checkpoints2"  # 保存点路径
 
     resume = True  # 是否从指定检查点恢复
-    resume_ckp= save_dir+r'/latest.pth'
+    resume_ckp= save_dir+r'/epoch_990.pth'
 
     # 初始化使用的模型
     start_model=False
