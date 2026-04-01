@@ -19,9 +19,13 @@ class Config(dict):
     log_dir = "board_data2"  # tensorboard 路径
     save_interval = 10  # 每隔多少epoch保存一次
     save_dir = root_path+"/checkpoints2"  # 保存点路径
-    resume = False  # 是否从指定检查点恢复
-    # 初始化使用的参数
-    start_ckp = root_path+r'checkpoints/latest.pth'
+
+    resume = True  # 是否从指定检查点恢复
+    resume_ckp= save_dir+r'/latest.pth'
+
+    # 初始化使用的模型
+    start_model=False
+    start_ckp = None
 
     # 训练参数（丹炉）
     num_epochs = 2000

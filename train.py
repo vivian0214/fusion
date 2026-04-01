@@ -178,13 +178,18 @@ def train(config):
     train_loader, val_loader = get_train_loaders(config)
     model, criterion, optimizer, scheduler = setup_model(config)
     os.makedirs(config.save_dir, exist_ok=True)
+    # 指定模型初始化
+    if config.start_ckp is True and config.start_ckp is not None:
+        checkpoint = torch.load(config.start_ckp, map_location=config.device)
+        model.load_state_dict(checkpoint['model_state_dict'])
+        print(f"Initial model with {config.start_ckp}")
 
     # 用于记录最佳验证损失
     best_val_loss = float('inf')
     start_epoch = 0
 
-    # 可选：如果存在检查点文件，可以恢复训练（这里简单示例）
-    if config.resume and config.start_ckp is not None:
+    # 恢复训练
+    if config.resume and config.resume_ckp is not None:
         if config.start_ckp and os.path.isfile(config.start_ckp):
             print(f"Resuming from checkpoint {config.start_ckp}")
             checkpoint = torch.load(config.start_ckp, map_location=config.device)
@@ -201,7 +206,7 @@ def train(config):
     # writer.add_graph(model, (dummy_pan, dummy_ms))
 
     global_step = 0
-    for epoch in range(config.num_epochs):
+    for epoch in range(start_epoch,config.num_epochs):
         start_time = time.time()
 
         # 训练
