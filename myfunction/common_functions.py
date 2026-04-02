@@ -111,7 +111,7 @@ def load_json(json_path)->list:
         layout_data = json.load(f)
         return layout_data
 
-def read_spectral_hdr_dat(hdr_name)->dict:
+def read_spectral_hdr_dat(hdr_name):
     """
     读取标准envi，.hdr与.dat
     :param hdr_name:
@@ -168,6 +168,25 @@ load_variables=np.load
     return data'''
 
 ##########  path and files  #####################
+
+from pathlib import Path
+
+def find_latest_file(target_dir, extension='.ckpt'):
+    """
+    使用 pathlib 根据文件修改时间返回最新的ckpt文件路径
+    :param target_dir: 检查点保存目录（字符串或Path对象）
+    :param extension: 文件扩展名，如 '.ckpt', '.pt', '.pth'
+    :return: 最新文件的 Path 对象，若无文件则返回 None
+    """
+    path = Path(target_dir)
+    # 获取所有匹配扩展名的文件
+    files = list(path.glob(f'*{extension}'))
+    if not files:
+        return None
+    # 按修改时间排序，取最新的
+    latest = max(files, key=lambda f: f.stat().st_mtime)
+    return latest
+
 
 def move_file(src, dst_dir):
     """
@@ -614,7 +633,7 @@ def retry(max_attempts=3, delay=0, backoff=0, exceptions=(Exception,)):
                     time.sleep(current_delay)
                     current_delay *= backoff  # 指数退避
 
-            raise last_exception
+            raise last_exception # type: ignore
 
         return wrapper
 

@@ -2,7 +2,7 @@
 
 """
 
-from myfunction.common_functions import list_files
+from myfunction.common_functions import list_files,find_latest_file
 from myfunction.model_functions import _load_image
 from functools import partial
 
@@ -10,18 +10,18 @@ class Config(dict):
     """训练配置参数
     wald，比例2，1：9划分训练、测试
     """
-    root_path=r'/home/vivian-he/projects/fusion/'
-    # root_path=r'D:\project\python\fusion\\'
+    # root_path=r'/home/vivian-he/projects/fusion/'
+    root_path=r'D:\project\python\fusion\\'
 
     # 保存与日志
     # experiment_name = "stage pansharpening_v1"
     # experiment_name = "stage pansharpening_v2"  # 模型名
-    log_dir = "board_data2"  # tensorboard 路径
-    save_interval = 10  # 每隔多少epoch保存一次
-    save_dir = root_path+"/checkpoints2"  # 保存点路径
+    log_dir = "board_data3"  # tensorboard 路径
+    save_interval = 20  # 每隔多少epoch保存一次
+    save_dir = root_path+"/checkpoints3"  # 保存点路径
 
-    resume = True  # 是否从指定检查点恢复
-    resume_ckp= save_dir+r'/epoch_990.pth'
+    resume = False  # 是否从指定检查点恢复
+    resume_ckp= find_latest_file(save_dir,extension='.pth')
 
     # 初始化使用的模型
     start_model=False
@@ -31,8 +31,8 @@ class Config(dict):
     num_epochs = 2000
     learning_rate = 5e-5
     min_lr=1e-8
-    weight_decay = 0.01  # 微调阶段改为1e-4或更小
-    clip_grad_norm = 1.0  # 梯度剪裁参数
+    # weight_decay = 0.01  # unused
+    # clip_grad_norm = 1.0  # unused
 
     # 损失函数权重（炼丹）
     l1_weight = 0.8
@@ -43,9 +43,9 @@ class Config(dict):
 
     # 运行参数（火候）
     device = 'cuda'
-    num_workers = 4  # 数据加载线程数
+    num_workers = 16  # 数据加载线程数
     train_batch_size = 16  # 训练集batch
-    val_batch_size = 8  # 测试集batch
+    val_batch_size = 16  # 测试集batch
     warmup_epochs = 5  # 学习率预热
     warm_factor=0.1
 
@@ -88,12 +88,13 @@ class Config(dict):
     # 重建
     recon_layers_num=4
 
-    depths = [2, 2, 2]  # Transformer块深度
+    # depths = [2, 2, 2]  # unused
     window_size = 8  # 窗口大小
 
-    # # 训练完成测试运行结果配置
-    # test_hr_ms_dir=root_path+r'data/more/pac'  # 可视化参数路径
-    # result_dir = "results"  # 可视化输出路径
-    # test_patch_size=2
+    # # # 训练完成测试运行结果配置
+    # test_hr_ms_dir=root_path+r'data/test'  # 可视化参数路径
+    # # result_dir = "results"  # unused
+    # test_batch_size=2
+    # test_num_workers=2
     # test_use_wald=True
 

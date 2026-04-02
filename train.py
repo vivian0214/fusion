@@ -3,7 +3,7 @@ import torch
 # print(torch.cuda.is_available())
 import torch.optim as optim
 from torch.utils.data import DataLoader, random_split
-from torch.utils.tensorboard import SummaryWriter
+from torch.utils.tensorboard import SummaryWriter # type: ignore
 from config import Config
 from dataset import get_train_loaders
 from model import PansharpeningNet
@@ -179,7 +179,7 @@ def train(config):
     model, criterion, optimizer, scheduler = setup_model(config)
     os.makedirs(config.save_dir, exist_ok=True)
     # 指定模型初始化
-    if config.start_ckp is True and os.path.isfile(config.start_ckp):
+    if config.start_model is True and os.path.isfile(config.start_ckp):
         checkpoint = torch.load(config.start_ckp, map_location=config.device)
         model.load_state_dict(checkpoint['model_state_dict'])
         print(f"Initial model with {config.start_ckp}")

@@ -3,12 +3,19 @@ import torch
 from torch.utils.data import Dataset,DataLoader
 import cv2
 import random
+from typing import Any, Callable, List, Optional, Tuple
 
 class _PansharpeningDataset(Dataset):
     """全色锐化数据集，支持Wald协议"""
 
-    def __init__(self, data_list=None, transform=None, training=True,
-                 use_wald=True, scale=4, wald_method='bicubic',pan_method=None, data_channel=9,read_func=None):
+    def __init__(self, data_list: List[Any], 
+                 read_func: Callable[..., Any], scale: int = 4, 
+                 data_channel: int = 9, 
+                 transform: Optional[Callable[[np.ndarray, np.ndarray, np.ndarray], Tuple[np.ndarray, np.ndarray, np.ndarray]]] = None,
+                 training: bool = True, 
+                 use_wald: bool = True, 
+                 wald_method: str = 'bicubic', 
+                 pan_method: Optional[Callable[[np.ndarray], np.ndarray]] = None) -> None:
         """
         data_list与read_func对应，hr、lr、pan，usewald时只需要hr
         Args:
@@ -140,16 +147,14 @@ def get_train_loaders(config):
         val_data_list = config.list_func(config.train_hr_dir)
 
     # 创建Dataset
-    train_dataset = _PansharpeningDataset(
-        data_list=train_data_list, transform=config.transform, training=True,
-        use_wald=config.use_wald, scale=config.wald_scale, wald_method=config.wald_method, pan_method=config.pan_method,
-        data_channel=config.ms_channels, read_func=config.read_func
-    )
-    val_dataset = _PansharpeningDataset(
-        data_list=val_data_list, transform=config.transform, training=False,
-        use_wald=config.use_wald, scale=config.wald_scale, wald_method=config.wald_method, pan_method=config.pan_method,
-        data_channel=config.ms_channels, read_func=config.read_func
-    )
+    train_dataset = _PansharpeningDataset(data_list=train_data_list, read_func=config.read_func,
+                                          scale=config.wald_scale, data_channel=config.ms_channels,
+                                          transform=config.transform, training=True, use_wald=config.use_wald,
+                                          wald_method=config.wald_method, pan_method=config.pan_method)
+    val_dataset = _PansharpeningDataset(data_list=val_data_list, read_func=config.read_func, scale=config.wald_scale,
+                                        data_channel=config.ms_channels, transform=config.transform, training=False,
+                                        use_wald=config.use_wald, wald_method=config.wald_method,
+                                        pan_method=config.pan_method)
 
     train_loader = DataLoader(
         train_dataset,
@@ -171,21 +176,20 @@ def get_train_loaders(config):
 
 def get_test_loaders(config):
     """获取可视化测试加载器"""
-    test_data_list = config.list_func(config.train_hr_dir)
+    test_data_list = config.list_func(config.test_hr_ms_dir)
 
     # 创建Dataset
-    test_dataset = _PansharpeningDataset(
-        data_list=test_data_list, transform=config.transform, training=True,
-        use_wald=config.use_wald, scale=config.wald_scale, wald_method=config.wald_method, pan_method=config.pan_method,
-        data_channel=config.ms_channels, read_func=config.read_func
-    )
+    test_dataset = _PansharpeningDataset(data_list=test_data_list, read_func=config.read_func, scale=config.wald_scale,
+                                         data_channel=config.ms_channels, transform=config.transform, training=False,
+                                         use_wald=config.test_use_wald, wald_method=config.wald_method,
+                                         pan_method=config.pan_method)
 
     test_loader = DataLoader(
         test_dataset,
-        batch_size=config.train_batch_size,
+        batch_size=config.test_batch_size,
         shuffle=True,
-        num_workers=config.num_workers,
-        pin_memory=True,
+        num_workers=config.test_num_workers,
+        pin_memory=False,
         drop_last=True
     )
 
