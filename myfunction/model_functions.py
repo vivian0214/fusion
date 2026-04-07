@@ -5,8 +5,10 @@ import random
 
 def _load_image(path,need_channel):
     """加载图像，支持多种格式"""
-    if path.suffix == '.npy':
+    if path.suffix == '.npz':
         img = np.load(path)
+        img=img['hr']
+        img = img.transpose(2, 0, 1)  # [C, H, W]
 
     elif path.suffix == '.tif' or path.suffix == '.tiff':
         img = cv2.imread(path, -1)

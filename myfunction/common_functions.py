@@ -31,7 +31,11 @@ def save_png_multy_channels(result, output_dir="png_output"):
     print(f"图像已输出为png")
 
 def save_png(result, output_name:Union[str,Path]):
-    """保存为PNG，确保正确的显示"""
+    """
+    百分比映射保存图像
+    :param result: 需要输出的图像
+    :param output_name: 保存路径，需要图像名，自动增加.png后缀
+    """
     # os.makedirs(output_dir, exist_ok=True)
     output_name = Path(output_name)
     # if output_name.is_dir():

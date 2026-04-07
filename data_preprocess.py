@@ -28,15 +28,15 @@ def cut_chikusei():
             num=num+1
 
 def test_chiku():
-    path=r'D:\project\python\fusion\data\more\chikusei\chikusei868.npz'
+    path=r'D:\project\python\fusion\data\test\chikusei114.npz'
     data=np.load(path)
     hr=data['hr']
     print(hr.shape)
 
 # test_chiku()
-import random
 
 def make_data_721():
+    import random
     datapath=r'D:\project\python\fusion\data\more'
     test_path=r'D:\project\python\fusion\data\test'
     train_path=r'D:\project\python\fusion\data\train'
@@ -61,4 +61,6 @@ def make_data_721():
     for path in train_data_list:
         copy_file(path,train_path)
 
-make_data_721()
+# make_data_721()
+
+

@@ -15,9 +15,12 @@ env/
 data/
 board_data/
 tensor_data/
+results/
 *.pkl
 *.h5
 *.pt
+*.png
+*.txt
 
 # 日志与输出
 checkpoints/

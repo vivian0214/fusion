@@ -10,15 +10,15 @@ class Config(dict):
     """训练配置参数
     wald，比例2，1：9划分训练、测试
     """
-    # root_path=r'/home/vivian-he/projects/fusion/'
-    root_path=r'D:\project\python\fusion\\'
+    root_path=r'/home/vivian-he/projects/fusion/'
+    # root_path=r'D:\project\python\fusion\\'
 
     # 保存与日志
     # experiment_name = "stage pansharpening_v1"
     # experiment_name = "stage pansharpening_v2"  # 模型名
-    log_dir = "board_data3"  # tensorboard 路径
+    log_dir = "board_data4"  # tensorboard 路径
     save_interval = 20  # 每隔多少epoch保存一次
-    save_dir = root_path+"/checkpoints3"  # 保存点路径
+    save_dir = root_path+"/checkpoints4"  # 保存点路径
 
     resume = False  # 是否从指定检查点恢复
     resume_ckp= find_latest_file(save_dir,extension='.pth')

@@ -2,12 +2,14 @@ import os
 import torch
 import numpy as np
 import matplotlib.pyplot as plt
+from matplotlib.lines import Line2D
 from torch.utils.data import DataLoader
-from config import Config
+from test_config import TestConfig
 from dataset import get_test_loaders
 from model import PansharpeningNet
 import torch.nn.functional as F
-from torchmetrics.image import PeakSignalNoiseRatio, StructuralSimilarityIndexMeasure
+# from torchmetrics.image import PeakSignalNoiseRatio, StructuralSimilarityIndexMeasure
+from torchmetrics.image import StructuralSimilarityIndexMeasure
 
 
 # from torchmetrics.image.lpip import LearnedPerceptualImagePatchSimilarity  # 如果未使用可删除
@@ -102,15 +104,22 @@ def spectral_curves(pred_hr, true_hr, num_points=10, save_path='spectral_curves.
     rows = np.random.randint(0, H, num_points)
     cols = np.random.randint(0, W, num_points)
     plt.figure(figsize=(10, 6))
+    sample_handles = []
     for i, (r, c) in enumerate(zip(rows, cols)):
         pred_vals = pred_hr[:, r, c].cpu().numpy()
         true_vals = true_hr[:, r, c].cpu().numpy()
-        plt.plot(range(C), pred_vals, '--', alpha=0.7, label=f'Pred {i + 1}')
-        plt.plot(range(C), true_vals, '-', alpha=0.7, label=f'True {i + 1}')
+        color = plt.cm.tab10(i % 10)
+        plt.plot(range(C), pred_vals, '--', color=color, alpha=0.7)
+        plt.plot(range(C), true_vals, '-', color=color, alpha=0.7)
+        sample_handles.append(Line2D([0], [0], color=color, linestyle='-', label=f'Sample {i + 1}'))
     plt.xlabel('Band index')
     plt.ylabel('Reflectance')
     plt.title(f'Spectral curves at {num_points} random pixels')
-    plt.legend(ncol=2)
+    style_handles = [
+        Line2D([0], [0], color='black', linestyle='--', label='Pred'),
+        Line2D([0], [0], color='black', linestyle='-', label='True')
+    ]
+    plt.legend(handles=sample_handles + style_handles, ncol=2)
     plt.grid(True)
     plt.savefig(save_path)
     plt.close()
@@ -137,19 +146,17 @@ def display_images(pan, ms_up, true_rgb, pred_rgb, error_map, save_path='compari
 
 # ---------------------------- 主流程 ------------------------------------
 def main():
-    config = Config()
+    config = TestConfig()
     # 加载模型
     device = config.device
     model = PansharpeningNet(config).to(device)
-    checkpoint = torch.load(os.path.join(config.save_dir, 'best.pth'), map_location=device)
+    checkpoint = torch.load(config.model_path, map_location=device)
     model.load_state_dict(checkpoint['model_state_dict'])
     model.eval()
     print("模型加载完成")
 
     # 加载验证集
-    dataset = get_test_loaders(config)
-    # 取全部验证集（或取一部分加速，这里取全部）
-    val_loader = DataLoader(dataset, batch_size=1, shuffle=False)  # 单张计算指标
+    val_loader = get_test_loaders(config) # 单张计算指标
 
     # 收集指标
     psnr_list, ssim_list, ergas_list, sam_list = [], [], [], []
@@ -165,10 +172,13 @@ def main():
             hr = hr.to(device)
             pred = model(pan, lr)  # (1,9,H,W)
 
+            pred = pred.cpu()
+            hr = hr.cpu()
+
             # 计算指标
             psnr_list.append(psnr_torch(pred, hr))
             ssim_list.append(ssim_torch(pred, hr))
-            ergas_list.append(ergas(pred, hr, ratio=config.upscale_factor))
+            ergas_list.append(ergas(pred, hr, ratio=config.wald_scale))
             sam_list.append(sam(pred, hr))
 
             # 保存前4个样本用于图像显示
@@ -206,7 +216,7 @@ def main():
         print(f"{key}: {value:.4f}")
 
     # 保存指标到文本文件
-    with open('metrics.txt', 'w') as f:
+    with open(f'{config.output_dir}/metrics.txt', 'w') as f:
         for key, value in metrics.items():
             f.write(f"{key}: {value:.4f}\n")
 
@@ -216,12 +226,12 @@ def main():
     # 光谱曲线
     if spectral_samples:
         pred_hr, true_hr = spectral_samples[0]
-        spectral_curves(pred_hr, true_hr, num_points=10)
+        spectral_curves(pred_hr, true_hr, num_points=10,save_path=f'{config.output_dir}/spectral_curves.png')
 
     # 并排显示图像
     for idx, (pan_np, ms_up_np, true_np, pred_np, error_np) in enumerate(display_samples):
         display_images(pan_np, ms_up_np, true_np, pred_np, error_np,
-                       save_path=f'comparison_sample_{idx}.png')
+                       save_path=f'{config.output_dir}/comparison_sample_{idx}.png')
 
     print("可视化完成！")
 

@@ -9,7 +9,9 @@ from myfunction.common_functions import list_files
 class TestConfig(dict):
     """Visualization/inference-only config, decoupled from training config.py."""
 
-    root_path = Path(__file__).resolve().parent
+    # root_path=r'/home/vivian-he/projects/fusion/'
+    root_path=Path(r'D:\project\python\fusion\\')
+    model_path=root_path/'checkpoints\model1-train1.pth'
 
     # runtime
     device = "cuda"
