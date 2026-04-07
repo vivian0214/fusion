@@ -32,6 +32,7 @@ def setup_model(config):
                                     spatial_weight=config.spatial_weight,
                                     correlation_weight=config.correlation_weight,
                                     ssim_weight=config.ssim_weight,
+                                    edge_weight=getattr(config, 'edge_weight', 0),
                                     supervised_flag=True).to(config.device)
     optimizer = optim.Adam(model.parameters(), lr=config.learning_rate)
 

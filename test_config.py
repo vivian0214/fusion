@@ -37,10 +37,16 @@ class TestConfig(dict):
     shallow_feat_dim = 64
     shallow_kernel_size = 3
     trans_num_heads = 8
-    trans_mlp_ratio = 4
+    trans_mlp_ratio = 2
     trans_qkv_bias = True
-    trans_num_layers = 4
+    trans_num_layers_ms = 4
+    trans_num_layers_pan = 2
+    trans_num_layers = trans_num_layers_ms
+    trans_window_size = 16
+    trans_window_ratio = wald_scale
     cross_num_heads = 0
+    cross_num_layers = 2
+    cross_window_size = trans_window_size
     recon_layers_num = 4
 
     # checkpoint / outputs

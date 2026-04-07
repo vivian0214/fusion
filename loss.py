@@ -23,7 +23,7 @@ class SpectralFocusedLoss(nn.Module):
     """
 
     def __init__(self, l1_weight=1, sam_weight=0, spatial_weight=0,
-                 correlation_weight=0, ssim_weight=0, supervised_flag=True):
+                 correlation_weight=0, ssim_weight=0, edge_weight=0, supervised_flag=True):
         """
         Args:
             l1_weight: l1损失权重，有监督参数
@@ -31,6 +31,7 @@ class SpectralFocusedLoss(nn.Module):
             spatial_weight: 空间梯度损失权重，有监督参数
             correlation_weight: 波段线性相关性保持损失权重，有监督参数
             ssim_weight: 结构相似性权重
+            edge_weight: 边缘一致性损失权重（pred vs target）
             supervised_flag: 监督标志
         """
         super().__init__()
@@ -42,6 +43,7 @@ class SpectralFocusedLoss(nn.Module):
         self.correlation_weight = correlation_weight
         self.supervised_flag = supervised_flag
         self.ssim_weight = ssim_weight
+        self.edge_weight = edge_weight
 
         # 用于空间损失计算的Sobel滤波器
         self.register_buffer('sobel_x', torch.tensor([
@@ -69,6 +71,7 @@ class SpectralFocusedLoss(nn.Module):
         print(f"  空间梯度权重: {spatial_weight}")
         print(f"  相关性权重: {correlation_weight}")
         print(f"  ssim权重: {ssim_weight}")
+        print(f"  edge权重: {edge_weight}")
 
     def forward(self, pred, target=None, pan=None):
         """
@@ -89,6 +92,8 @@ class SpectralFocusedLoss(nn.Module):
             raise ValueError(f'supervised {self.supervised_flag} need target')
         if self.spatial_weight > 0 and pan is None:
             raise ValueError(f'spatial loss weight:{self.spatial_weight} need pan')
+        if self.edge_weight > 0 and target is None:
+            raise ValueError(f'edge loss weight:{self.edge_weight} need target')
 
         loss_dict = {}
 
@@ -120,6 +125,11 @@ class SpectralFocusedLoss(nn.Module):
             ssim_loss = self._structural_similarity_loss(pred, target)
             loss_dict['ssim'] = ssim_loss.item()
 
+        # 9. 边缘一致性损失（pred 与 target 的边缘应一致）
+        edge_loss = torch.tensor(0.0, device=pred.device)
+        if self.edge_weight > 0:
+            edge_loss = self._edge_consistency_loss(pred, target)
+            loss_dict['edge'] = edge_loss.item()
 
         # 计算总损失（加权和）
         total_loss = self.l1_weight * l1_loss
@@ -127,12 +137,14 @@ class SpectralFocusedLoss(nn.Module):
         total_loss += self.spatial_weight * spatial_loss
         total_loss += self.correlation_weight * correlation_loss
         total_loss += self.ssim_weight * ssim_loss  # 结构相似性
+        total_loss += self.edge_weight * edge_loss
         if torch.isnan(total_loss):
             print(f'l1_loss: {l1_loss.item():.6f}')
             print(f'sam_loss: {sam_loss.item():.6f}')
             print(f'空间梯度相关性: {spatial_loss.item():.6f}')
             print(f'波段相关性: {correlation_loss.item():.6f}')
             print(f'ssim loss: {ssim_loss.item():.6f}')
+            print(f'edge loss: {edge_loss.item():.6f}')
             print(f'total_loss: {total_loss.item():.6f}')
             raise RuntimeError(f'loss is nan !')
 
@@ -190,6 +202,23 @@ class SpectralFocusedLoss(nn.Module):
         grad_loss = F.l1_loss(pred_grad_mag, pan_grad_mag)
 
         return grad_loss
+
+    def _edge_consistency_loss(self, pred, target):
+        """
+        边缘一致性损失（监督）：
+        约束预测图像与目标图像在梯度幅值上保持一致。
+        """
+        pred_gray = pred.mean(dim=1, keepdim=True)
+        target_gray = target.mean(dim=1, keepdim=True)
+
+        pred_grad_x = F.conv2d(pred_gray, self.sobel_x, padding=1)
+        pred_grad_y = F.conv2d(pred_gray, self.sobel_y, padding=1)
+        target_grad_x = F.conv2d(target_gray, self.sobel_x, padding=1)
+        target_grad_y = F.conv2d(target_gray, self.sobel_y, padding=1)
+
+        pred_grad_mag = torch.sqrt(pred_grad_x ** 2 + pred_grad_y ** 2 + 1e-8)
+        target_grad_mag = torch.sqrt(target_grad_x ** 2 + target_grad_y ** 2 + 1e-8)
+        return F.l1_loss(pred_grad_mag, target_grad_mag)
 
     def _band_correlation_loss(self, pred, target):
 

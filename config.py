@@ -16,9 +16,9 @@ class Config(dict):
     # 保存与日志
     # experiment_name = "stage pansharpening_v1"
     # experiment_name = "stage pansharpening_v2"  # 模型名
-    log_dir = "board_data4"  # tensorboard 路径
+    log_dir = "tensor_data_moedl2-1"  # tensorboard 路径
     save_interval = 20  # 每隔多少epoch保存一次
-    save_dir = root_path+"/checkpoints4"  # 保存点路径
+    save_dir = root_path+"/checkpoints_model2-1"  # 保存点路径
 
     resume = False  # 是否从指定检查点恢复
     resume_ckp= find_latest_file(save_dir,extension='.pth')
@@ -37,9 +37,10 @@ class Config(dict):
     # 损失函数权重（炼丹）
     l1_weight = 0.8
     sam_weight = 0.05  # 中等光谱权重 sam_loss系数,l1loss 一阶段0.005
-    spatial_weight = 0.01  # 中等空间权重（学习空间细节） 空间梯度loss 一阶段0
+    spatial_weight = 0.05  # 先提高空间约束权重，强化细节/边缘学习
     correlation_weight = 0  # 较低相关性权重 波段相关性保持
     ssim_weight = 0
+    edge_weight = 0.02  # 边缘一致性（pred vs target）
 
     # 运行参数（火候）
     device = 'cuda'
@@ -79,17 +80,22 @@ class Config(dict):
     shallow_kernel_size=3
     # transformer
     trans_num_heads=8
-    trans_mlp_ratio=4
+    trans_mlp_ratio=2
     trans_qkv_bias=True # liner是否使用kx+b的b
-    trans_num_layers=4
-    window_size = 8
+    trans_num_layers_ms=4
+    trans_num_layers_pan=2  # PAN 分支减半（与 MS 分支分开配置）
+    trans_num_layers=trans_num_layers_ms  # 兼容旧代码
+    trans_window_size = 16 # transformer window size
+    trans_window_ratio=wald_scale  # 分层窗口比例，与 wald_scale 保持一致
     # 融合
     cross_num_heads=0
+    cross_num_layers=2  # CrossAttentionDecoder 作用在 MS 后 n 层
+    cross_window_size=trans_window_size
     # 重建
     recon_layers_num=4
 
     # depths = [2, 2, 2]  # unused
-    window_size = 8  # 窗口大小
+    # window_size = 8  # 窗口大小
 
     # # # 训练完成测试运行结果配置
     # test_hr_ms_dir=root_path+r'data/test'  # 可视化参数路径
