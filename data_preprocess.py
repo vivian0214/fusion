@@ -5,6 +5,8 @@
 # chikusei
 from myfunction.common_functions import read_spectral_hdr_nondat,myrandom_iter,crop_blocks,save_variables,list_files,copy_file
 import numpy as np
+from pathlib import Path
+import matplotlib.pyplot as plt
 
 def cut_chikusei():
     save_name=r'data\more\chikusei\chikusei'
@@ -12,7 +14,7 @@ def cut_chikusei():
     dat = r'D:\project\python\fusion-data-new\Hyperspec_Chikusei_ENVI\Chikusei_ENVI\HyperspecVNIR_Chikusei_20140729.bsq'
     chikusei_data = read_spectral_hdr_nondat(hdr, dat)
     # print(chikusei_data.shape)
-    h,w,c=chikusei_data.shape
+    h,w,c=chikusei_data.shape # type: ignore
 
     # 生成组合
     blocks = crop_blocks(h,w, block_size=256)
@@ -22,7 +24,7 @@ def cut_chikusei():
     num=0
     for block in blocks:
         [h_start,h_end,w_start,w_end]=block
-        hr=chikusei_data.read_subregion((h_start,h_end),(w_start,w_end))
+        hr=chikusei_data.read_subregion((h_start,h_end),(w_start,w_end)) # type: ignore
         for channel in chosen_channel:
             save_variables(save_name+str(num)+'.npz',hr=hr[:,:,channel])
             num=num+1
@@ -63,4 +65,37 @@ def make_data_721():
 
 # make_data_721()
 
+def visual_data(data_dir,load_func,save_dir):
+    from myfunction.common_functions import list_files,save_png,define_path
+    def save_histogram(data, output_name):
+        output_path = Path(output_name)
+        if output_path.suffix != ".png":
+            output_path = output_path.with_suffix(".png")
+        output_path.parent.mkdir(parents=True, exist_ok=True)
 
+        values = np.asarray(data).ravel()
+        values = values[np.isfinite(values)]
+        if values.size == 0:
+            values = np.array([0.0])
+
+        plt.figure(figsize=(6, 4), dpi=120)
+        plt.hist(values, bins=128, color="steelblue", edgecolor="black", alpha=0.85)
+        plt.title("Histogram")
+        plt.xlabel("Value")
+        plt.ylabel("Frequency")
+        plt.tight_layout()
+        plt.savefig(output_path)
+        plt.close()
+
+    define_path(save_dir)
+    dataset=list_files(data_dir,exclude_ext='dir',recursive=True)
+    for path in dataset:
+        img=load_func(path,need_channel=9)
+        name=path.stem
+        save_png(img[0,:,:],output_name=save_dir+'/'+name)
+        save_histogram(img[0,:,:], output_name=save_dir+'/'+name+'_hist')
+
+
+if __name__=='__main__':
+    from myfunction.model_functions import _load_image
+    visual_data(data_dir=r'data\test',load_func=_load_image,save_dir=r'data\visual\test')

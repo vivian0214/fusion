@@ -29,7 +29,7 @@ def _load_image(path,need_channel):
             # [H, W, C] -> [C, H, W]
             img = np.transpose(img, (2, 0, 1))
         else:
-            raise f'hr img has not 3 dimension'
+            raise f'hr img has not 3 dimension'  # type: ignore
 
     else:
         raise ValueError(f"不支持的文件格式: {path}")

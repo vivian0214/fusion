@@ -3,14 +3,14 @@ import torch
 import numpy as np
 import matplotlib.pyplot as plt
 from matplotlib.lines import Line2D
-from torch.utils.data import DataLoader
+# from torch.utils.data import DataLoader
 from test_config import TestConfig
 from dataset import get_test_loaders
 from model import PansharpeningNet
 import torch.nn.functional as F
 # from torchmetrics.image import PeakSignalNoiseRatio, StructuralSimilarityIndexMeasure
 from torchmetrics.image import StructuralSimilarityIndexMeasure
-
+from myfunction.common_functions import define_path
 
 # from torchmetrics.image.lpip import LearnedPerceptualImagePatchSimilarity  # 如果未使用可删除
 
@@ -108,7 +108,7 @@ def spectral_curves(pred_hr, true_hr, num_points=10, save_path='spectral_curves.
     for i, (r, c) in enumerate(zip(rows, cols)):
         pred_vals = pred_hr[:, r, c].cpu().numpy()
         true_vals = true_hr[:, r, c].cpu().numpy()
-        color = plt.cm.tab10(i % 10)
+        color = plt.cm.tab10(i % 10) # type: ignore
         plt.plot(range(C), pred_vals, '--', color=color, alpha=0.7)
         plt.plot(range(C), true_vals, '-', color=color, alpha=0.7)
         sample_handles.append(Line2D([0], [0], color=color, linestyle='-', label=f'Sample {i + 1}'))
@@ -203,6 +203,9 @@ def main():
 
             if i >= 10:  # 限制计算量，可根据需要调整
                 break
+    
+    # 创建输出目录
+    define_path(config.output_dir)
 
     # 打印指标表格
     metrics = {

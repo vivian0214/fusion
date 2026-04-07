@@ -316,7 +316,7 @@ def copy_file(src_path, dst_path,rename=None):
         print(f"未知错误: {e}")
         return False
 
-def define_path(filepath:str):
+def define_path(filepath:str|Path):
     """
     检查path，没有则创建
     path无‘/’结尾

@@ -11,7 +11,7 @@ class TestConfig(dict):
 
     # root_path=r'/home/vivian-he/projects/fusion/'
     root_path=Path(r'D:\project\python\fusion\\')
-    model_path=root_path/'checkpoints\model1-train1.pth'
+    model_path=root_path/'checkpoints\model1-train4.pth'
 
     # runtime
     device = "cuda"
@@ -44,5 +44,5 @@ class TestConfig(dict):
     recon_layers_num = 4
 
     # checkpoint / outputs
-    checkpoint_path = root_path / "checkpoints" / "model1-train1.pth"
-    output_dir = root_path / "results"
+    # checkpoint_path = root_path / "checkpoints" / "model1-train4.pth"
+    output_dir = root_path / "results/train4"

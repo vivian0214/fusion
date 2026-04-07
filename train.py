@@ -80,11 +80,11 @@ def train_epoch(model, train_loader, criterion, optimizer, config, writer, globa
         total_sam += loss_dict['sam']
         global_step += 1
 
-        # 每100步记录损失
-        if global_step % 100 == 0:
-            writer.add_scalar('Loss/train_step', loss.item(), global_step)
-            writer.add_scalar('Loss/train_l1_step', loss_dict['l1'], global_step)
-            writer.add_scalar('Loss/train_sam_step', loss_dict['sam'], global_step)
+        # # 每100步记录损失
+        # if global_step % 100 == 0:
+        #     writer.add_scalar('Loss/train_step', loss.item(), global_step)
+        #     writer.add_scalar('Loss/train_l1_step', loss_dict['l1'], global_step)
+        #     writer.add_scalar('Loss/train_sam_step', loss_dict['sam'], global_step)
 
     avg_loss = total_loss / len(train_loader)
     avg_l1 = total_l1 / len(train_loader)
@@ -216,14 +216,10 @@ def train(config):
         # 验证
         val_loss, val_l1, val_sam = validate_epoch(model, val_loader, criterion, config)
 
-        # 记录
-        lr = optimizer.param_groups[0]['lr']
-        log_epoch(writer, epoch, train_loss, train_l1, train_sam,
-                  val_loss, val_l1, val_sam, lr)
 
-        # 每10个epoch记录图像
-        if epoch % 10 == 0:
-            log_images(writer, epoch, val_loader, model, config)
+        # # 每10个epoch记录图像
+        # if epoch % 10 == 0:
+        #     log_images(writer, epoch, val_loader, model, config)
 
         # 打印信息
         elapsed = time.time() - start_time
@@ -272,6 +268,12 @@ def train(config):
                 'best_val_loss': best_val_loss,
             }
             save_checkpoint(epoch_checkpoint, os.path.join(config.save_dir, f'epoch_{epoch + 1}.pth'))
+
+            # tensorboard记录
+            lr = optimizer.param_groups[0]['lr']
+
+            log_epoch(writer, epoch, train_loss, train_l1, train_sam,
+                      val_loss, val_l1, val_sam, lr)
 
         # 更新学习率
         scheduler.step()
