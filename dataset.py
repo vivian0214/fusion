@@ -144,7 +144,7 @@ def get_train_loaders(config):
     else:
         if config.val_hr_dir is None: raise ValueError('none split need val_hr_dir')
         train_data_list = config.list_func(config.train_hr_dir)
-        val_data_list = config.list_func(config.train_hr_dir)
+        val_data_list = config.list_func(config.val_hr_dir)
 
     # 创建Dataset
     train_dataset = _PansharpeningDataset(data_list=train_data_list, read_func=config.read_func,
