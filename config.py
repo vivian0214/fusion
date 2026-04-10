@@ -16,20 +16,20 @@ class Config(dict):
     # 保存与日志
     # experiment_name = "stage pansharpening_v1"
     # experiment_name = "stage pansharpening_v2"  # 模型名
-    log_dir = "tensor_data_moedl2-1"  # tensorboard 路径
+    log_dir = "tensor_data_moedl2-2"  # tensorboard 路径
     save_interval = 20  # 每隔多少epoch保存一次
-    save_dir = root_path+"/checkpoints_model2-1"  # 保存点路径
+    save_dir = root_path+"/checkpoints_model2-2"  # 保存点路径
 
     resume = False  # 是否从指定检查点恢复
     resume_ckp= find_latest_file(save_dir,extension='.pth')
 
     # 初始化使用的模型
-    start_model=False
-    start_ckp = None
+    start_model=True
+    start_ckp = r'checkpoints_model2-1/epoch_2000.pth'
 
     # 训练参数（丹炉）
     num_epochs = 2000
-    learning_rate = 5e-5
+    learning_rate = 1e-5
     min_lr=1e-8
     # weight_decay = 0.01  # unused
     # clip_grad_norm = 1.0  # unused
