@@ -1,5 +1,6 @@
 import torch.nn as nn
 import torch.nn.functional as F
+import torch
 
 from modules import ChannelTransformerBlock, CrossAttentionDecoder, Reconstruction, ShallowExtraction
 
@@ -88,6 +89,8 @@ class PansharpeningNet(nn.Module):
             out_channels=config.ms_channels,
             num_layers=config.recon_layers_num,
         )
+        alpha_init = float(getattr(config, "residual_alpha_init", 0.2))
+        self.residual_alpha = nn.Parameter(torch.tensor(alpha_init, dtype=torch.float32))
 
     def _select_pan_state(self, pan_states, tail_idx):
         """把 cross tail 索引映射到 PAN 后段特征。"""
@@ -122,5 +125,6 @@ class PansharpeningNet(nn.Module):
                 x = self.cross_decoders[tail_idx](x, pan_ref)
 
         out = self.reconstruction(x)  # [B, C_ms, H, W]
-        out = ms_up + out  # 全局残差学习
+        alpha = torch.clamp(self.residual_alpha, 0.0, 1.0)
+        out = ms_up + alpha * out  # 全局残差学习（可学习缩放）
         return out

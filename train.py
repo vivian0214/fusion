@@ -34,7 +34,11 @@ def setup_model(config):
                                     ssim_weight=config.ssim_weight,
                                     edge_weight=getattr(config, 'edge_weight', 0),
                                     supervised_flag=True).to(config.device)
-    optimizer = optim.Adam(model.parameters(), lr=config.learning_rate)
+    optimizer = optim.Adam(
+        model.parameters(),
+        lr=config.learning_rate,
+        weight_decay=getattr(config, 'weight_decay', 0.0)
+    )
 
     warmup_scheduler = optim.lr_scheduler.LinearLR(
         optimizer,
@@ -59,6 +63,43 @@ def setup_model(config):
     # scheduler = optim.lr_scheduler.StepLR(optimizer, step_size=50, gamma=0.5)
     return model, criterion, optimizer, scheduler
 
+def _set_requires_grad(module, flag):
+    for p in module.parameters():
+        p.requires_grad = flag
+
+def apply_training_stage(model, criterion, config, stage_name):
+    if stage_name == 'spatial_pretrain':
+        criterion.set_weights(
+            l1_weight=getattr(config, 'stage1_l1_weight', config.l1_weight),
+            sam_weight=getattr(config, 'stage1_sam_weight', config.sam_weight),
+            spatial_weight=getattr(config, 'stage1_spatial_weight', config.spatial_weight),
+            correlation_weight=getattr(config, 'stage1_correlation_weight', config.correlation_weight),
+            ssim_weight=getattr(config, 'stage1_ssim_weight', config.ssim_weight),
+            edge_weight=getattr(config, 'stage1_edge_weight', getattr(config, 'edge_weight', 0)),
+        )
+        _set_requires_grad(model, True)
+        return
+
+    if stage_name == 'spectral_finetune':
+        criterion.set_weights(
+            l1_weight=getattr(config, 'stage2_l1_weight', config.l1_weight),
+            sam_weight=getattr(config, 'stage2_sam_weight', config.sam_weight),
+            spatial_weight=getattr(config, 'stage2_spatial_weight', config.spatial_weight),
+            correlation_weight=getattr(config, 'stage2_correlation_weight', config.correlation_weight),
+            ssim_weight=getattr(config, 'stage2_ssim_weight', config.ssim_weight),
+            edge_weight=getattr(config, 'stage2_edge_weight', getattr(config, 'edge_weight', 0)),
+        )
+        if getattr(config, 'stage2_freeze_backbone', True):
+            _set_requires_grad(model, False)
+            _set_requires_grad(model.cross_decoders, True)
+            _set_requires_grad(model.reconstruction, True)
+            model.residual_alpha.requires_grad = True
+        else:
+            _set_requires_grad(model, True)
+        return
+
+    raise ValueError(f'Unsupported stage_name: {stage_name}')
+
 def train_epoch(model, train_loader, criterion, optimizer, config, writer, global_step):
     """训练一个epoch"""
     model.train()
@@ -74,6 +115,9 @@ def train_epoch(model, train_loader, criterion, optimizer, config, writer, globa
         output = model(pan, ms)
         loss, loss_dict = criterion(output, gt,pan)
         loss.backward()
+        clip_norm = getattr(config, 'grad_clip_norm', None)
+        if clip_norm is not None and clip_norm > 0:
+            torch.nn.utils.clip_grad_norm_(model.parameters(), max_norm=clip_norm)
         optimizer.step()
 
         total_loss += loss.item()
@@ -206,8 +250,18 @@ def train(config):
     # writer.add_graph(model, (dummy_pan, dummy_ms))
 
     global_step = 0
+    current_stage = None
     for epoch in range(start_epoch,config.num_epochs):
         start_time = time.time()
+        if getattr(config, 'use_two_stage', True):
+            stage_name = 'spatial_pretrain' if epoch < config.stage1_epochs else 'spectral_finetune'
+        else:
+            stage_name = getattr(config, 'train_stage', 'spatial_pretrain')
+
+        if stage_name != current_stage:
+            apply_training_stage(model, criterion, config, stage_name)
+            current_stage = stage_name
+            print(f"Switch training stage -> {stage_name}")
 
         # 训练
         train_loss, train_l1, train_sam, global_step = train_epoch(
@@ -225,6 +279,7 @@ def train(config):
         # 打印信息
         elapsed = time.time() - start_time
         print(f"Epoch [{epoch+1}/{config.num_epochs}] "
+              f"Stage: {stage_name} "
               f"Train Loss: {train_loss:.4f} (L1: {train_l1:.4f}, SAM: {train_sam:.4f}) "
               f"Val Loss: {val_loss:.4f} (L1: {val_l1:.4f}, SAM: {val_sam:.4f}) "
               f"Time: {elapsed:.2f}s"

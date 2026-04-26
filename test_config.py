@@ -11,7 +11,7 @@ class TestConfig(dict):
 
     # root_path=r'/home/vivian-he/projects/fusion/'
     root_path=Path(r'D:\project\python\fusion\\')
-    model_path=root_path/r'checkpoints\model2-train2\best.pth'
+    model_path=root_path/r'checkpoints\model2-train3\best.pth'
 
     # runtime
     device = "cuda"
@@ -23,7 +23,11 @@ class TestConfig(dict):
     ms_channels = 9
     test_hr_ms_dir = root_path / "data" / "test"
     list_func = staticmethod(partial(list_files, recursive=True))
-    read_func = staticmethod(partial(_load_image, need_channel=ms_channels))
+    channel_sample_mode = 'fixed_per_sample'
+    channel_seed = 2026
+    read_func = staticmethod(partial(_load_image, need_channel=ms_channels,
+                                     channel_sample_mode=channel_sample_mode,
+                                     channel_seed=channel_seed))
 
     # wald/data generation behavior in dataset
     test_use_wald = True
@@ -51,4 +55,4 @@ class TestConfig(dict):
 
     # checkpoint / outputs
     # checkpoint_path = root_path / "checkpoints" / "model1-train4.pth"
-    output_dir = root_path / "results/moedel2-train2"  # 可视化结果输出目录
+    output_dir = root_path / "results/model2-train3"  # 可视化结果输出目录

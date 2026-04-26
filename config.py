@@ -11,36 +11,59 @@ class Config(dict):
     wald，比例2，1：9划分训练、测试
     """
     root_path=r'/home/vivian-he/projects/fusion/'
-    # root_path=r'D:\project\python\fusion\\'
+    # root_path=r'D:\project\python\fusion'
 
     # 保存与日志
     # experiment_name = "stage pansharpening_v1"
     # experiment_name = "stage pansharpening_v2"  # 模型名
-    log_dir = "tensor_data_moedl2-2"  # tensorboard 路径
+    log_dir = "tensor_data_model2-train3"  # tensorboard 路径
     save_interval = 20  # 每隔多少epoch保存一次
-    save_dir = root_path+"/checkpoints_model2-2"  # 保存点路径
+    save_dir = root_path+r"\checkpoints\model2-train3"  # 保存点路径
 
     resume = False  # 是否从指定检查点恢复
     resume_ckp= find_latest_file(save_dir,extension='.pth')
 
     # 初始化使用的模型
-    start_model=True
-    start_ckp = r'checkpoints_model2-1/epoch_2000.pth'
+    start_model=False
+    start_ckp = r'checkpoints\model2-train2\best.pth'
 
     # 训练参数（丹炉）
-    num_epochs = 2000
-    learning_rate = 1e-5
+    stage1_epochs = 1200
+    stage2_epochs = 800
+    num_epochs = stage1_epochs
+    learning_rate = 3e-5
     min_lr=1e-8
+    weight_decay = 1e-4
+    grad_clip_norm = 1.0
     # weight_decay = 0.01  # unused
     # clip_grad_norm = 1.0  # unused
 
+    use_two_stage = False
+    train_stage = 'spatial_pretrain'
+
     # 损失函数权重（炼丹）
-    l1_weight = 0.8
-    sam_weight = 0.05  # 中等光谱权重 sam_loss系数,l1loss 一阶段0.005
-    spatial_weight = 0.05  # 先提高空间约束权重，强化细节/边缘学习
-    correlation_weight = 0  # 较低相关性权重 波段相关性保持
+    l1_weight = 0.55
+    sam_weight = 0.20
+    spatial_weight = 0.15
+    correlation_weight = 0.08
     ssim_weight = 0
-    edge_weight = 0.02  # 边缘一致性（pred vs target）
+    edge_weight = 0.15
+
+    # 两阶段损失权重
+    stage1_l1_weight = 0.55
+    stage1_sam_weight = 0.20
+    stage1_spatial_weight = 0.15
+    stage1_correlation_weight = 0.08
+    stage1_ssim_weight = 0.0
+    stage1_edge_weight = 0.15
+
+    stage2_l1_weight = 0.45
+    stage2_sam_weight = 0.20
+    stage2_spatial_weight = 0.02
+    stage2_correlation_weight = 0.20
+    stage2_ssim_weight = 0.0
+    stage2_edge_weight = 0.02
+    stage2_freeze_backbone = True
 
     # 运行参数（火候）
     device = 'cuda'
@@ -58,13 +81,25 @@ class Config(dict):
     val_hr_dir = root_path+r"data/val"  # hr测试集
     # io函数
     list_func=staticmethod(partial(list_files,include_ext='.mat',recursive=True))  # 读列表函数
-    read_func=staticmethod(partial(_load_image,need_channel=ms_channels))  # 读文件函数
+    channel_sample_mode = 'fixed_per_sample'
+    channel_seed = 2026
+    read_func=staticmethod(partial(_load_image, need_channel=ms_channels,
+                                   channel_sample_mode=channel_sample_mode,
+                                   channel_seed=channel_seed))  # 读文件函数
 
     # wald参数
     use_wald=True  # 是否wald降采样生成
     pan_method = None
     wald_scale=2  # 降采样比例
     wald_method='bicubic'
+    # Wald 退化过程附加轻微散粒噪声（乘性）
+    noise_std_lr = 0.01
+    noise_std_pan = 0.01
+    noise_train_only = True
+
+    # 归一化策略（lr/pan/hr 使用同一标尺）
+    norm_mode = 'shared_minmax'   # optional: shared_minmax/global_scale/none
+    norm_scale = 1.0
     # 数据生成方式
     transform = None  # 数据增强函数
     split_data=False  # 训练数据与测试数据放一起
@@ -93,6 +128,7 @@ class Config(dict):
     cross_window_size=trans_window_size
     # 重建
     recon_layers_num=4
+    residual_alpha_init = 0.2
 
     # depths = [2, 2, 2]  # unused
     # window_size = 8  # 窗口大小

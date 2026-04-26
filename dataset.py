@@ -15,7 +15,12 @@ class _PansharpeningDataset(Dataset):
                  training: bool = True, 
                  use_wald: bool = True, 
                  wald_method: str = 'bicubic', 
-                 pan_method: Optional[Callable[[np.ndarray], np.ndarray]] = None) -> None:
+                 pan_method: Optional[Callable[[np.ndarray], np.ndarray]] = None,
+                 norm_mode: str = 'shared_minmax',
+                 norm_scale: float = 1.0,
+                 noise_std_lr: float = 0.0,
+                 noise_std_pan: float = 0.0,
+                 noise_train_only: bool = True) -> None:
         """
         data_list与read_func对应，hr、lr、pan，usewald时只需要hr
         Args:
@@ -39,6 +44,11 @@ class _PansharpeningDataset(Dataset):
         self.wald_method = wald_method
         self.data_channel=data_channel
         self.read_func = read_func
+        self.norm_mode = norm_mode
+        self.norm_scale = norm_scale
+        self.noise_std_lr = max(0.0, noise_std_lr)
+        self.noise_std_pan = max(0.0, noise_std_pan)
+        self.noise_train_only = noise_train_only
 
     def __len__(self):
         return len(self.data_list)
@@ -69,10 +79,8 @@ class _PansharpeningDataset(Dataset):
         if len(pan.shape) == 2: # 维度统一
             pan = pan[np.newaxis, ...]
 
-        # 归一化
-        lr = self._normalize(lr)
-        pan = self._normalize(pan)
-        hr = self._normalize(hr)
+        # 同一标尺归一化，保持 lr/pan/hr 之间相对关系
+        lr, pan, hr = self._normalize_triplet(lr, pan, hr)
 
         # 直方图匹配
         # pan = self._match_histogram(pan, lr_ms)
@@ -121,17 +129,45 @@ class _PansharpeningDataset(Dataset):
         else:
             pan = self.pan_method(hr)
 
+        # 退化模型：在 LR 与 PAN 上添加轻微散粒噪声
+        if (not self.noise_train_only) or self.training:
+            if self.noise_std_lr > 0:
+                lr_ms = self._add_speckle_noise(lr_ms, self.noise_std_lr)
+            if self.noise_std_pan > 0:
+                pan = self._add_speckle_noise(pan, self.noise_std_pan)
+
         return lr_ms,pan
 
     @staticmethod
-    def _normalize(img):
-        """归一化到[0, 1]范围"""
-        img = img.astype(np.float32)
-        img_min = img.min()
-        img_max = img.max()
-        if img_max > img_min:
-            img = (img - img_min) / (img_max - img_min)
-        return img
+    def _add_speckle_noise(img: np.ndarray, std: float):
+        noisy = img.astype(np.float32) * (1.0 + np.random.normal(0.0, std, size=img.shape).astype(np.float32))
+        return np.clip(noisy, a_min=0.0, a_max=None)
+
+    def _normalize_triplet(self, lr, pan, hr):
+        lr = lr.astype(np.float32)
+        pan = pan.astype(np.float32)
+        hr = hr.astype(np.float32)
+
+        if self.norm_mode == 'none':
+            return lr, pan, hr
+
+        if self.norm_mode == 'global_scale':
+            scale = float(self.norm_scale)
+            if scale <= 0:
+                raise ValueError(f'norm_scale should > 0 for global_scale, got {scale}')
+            return lr / scale, pan / scale, hr / scale
+
+        if self.norm_mode == 'shared_minmax':
+            ref_min = hr.min()
+            ref_max = hr.max()
+            if ref_max > ref_min:
+                denom = ref_max - ref_min
+                lr = (lr - ref_min) / denom
+                pan = (pan - ref_min) / denom
+                hr = (hr - ref_min) / denom
+            return lr, pan, hr
+
+        raise ValueError(f'Unsupported norm_mode: {self.norm_mode}')
 
 
 def get_train_loaders(config):
@@ -150,11 +186,21 @@ def get_train_loaders(config):
     train_dataset = _PansharpeningDataset(data_list=train_data_list, read_func=config.read_func,
                                           scale=config.wald_scale, data_channel=config.ms_channels,
                                           transform=config.transform, training=True, use_wald=config.use_wald,
-                                          wald_method=config.wald_method, pan_method=config.pan_method)
+                                          wald_method=config.wald_method, pan_method=config.pan_method,
+                                          norm_mode=getattr(config, 'norm_mode', 'shared_minmax'),
+                                          norm_scale=getattr(config, 'norm_scale', 1.0),
+                                          noise_std_lr=getattr(config, 'noise_std_lr', 0.0),
+                                          noise_std_pan=getattr(config, 'noise_std_pan', 0.0),
+                                          noise_train_only=getattr(config, 'noise_train_only', True))
     val_dataset = _PansharpeningDataset(data_list=val_data_list, read_func=config.read_func, scale=config.wald_scale,
                                         data_channel=config.ms_channels, transform=config.transform, training=False,
                                         use_wald=config.use_wald, wald_method=config.wald_method,
-                                        pan_method=config.pan_method)
+                                        pan_method=config.pan_method,
+                                        norm_mode=getattr(config, 'norm_mode', 'shared_minmax'),
+                                        norm_scale=getattr(config, 'norm_scale', 1.0),
+                                        noise_std_lr=getattr(config, 'noise_std_lr', 0.0),
+                                        noise_std_pan=getattr(config, 'noise_std_pan', 0.0),
+                                        noise_train_only=getattr(config, 'noise_train_only', True))
 
     train_loader = DataLoader(
         train_dataset,
@@ -182,7 +228,12 @@ def get_test_loaders(config):
     test_dataset = _PansharpeningDataset(data_list=test_data_list, read_func=config.read_func, scale=config.wald_scale,
                                          data_channel=config.ms_channels, transform=config.transform, training=False,
                                          use_wald=config.test_use_wald, wald_method=config.wald_method,
-                                         pan_method=config.pan_method)
+                                         pan_method=config.pan_method,
+                                         norm_mode=getattr(config, 'norm_mode', 'shared_minmax'),
+                                         norm_scale=getattr(config, 'norm_scale', 1.0),
+                                         noise_std_lr=getattr(config, 'noise_std_lr', 0.0),
+                                         noise_std_pan=getattr(config, 'noise_std_pan', 0.0),
+                                         noise_train_only=getattr(config, 'noise_train_only', True))
 
     test_loader = DataLoader(
         test_dataset,

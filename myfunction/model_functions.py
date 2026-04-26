@@ -2,8 +2,9 @@ import numpy as np
 import scipy
 import cv2
 import random
+import hashlib
 
-def _load_image(path,need_channel):
+def _load_image(path, need_channel, channel_sample_mode='fixed_per_sample', channel_seed=42):
     """加载图像，支持多种格式"""
     if path.suffix == '.npz':
         img = np.load(path)
@@ -35,6 +36,18 @@ def _load_image(path,need_channel):
         raise ValueError(f"不支持的文件格式: {path}")
     C=img.shape[0]
     if C > need_channel:
-        chosen = random.sample(range(C), need_channel)
+        if channel_sample_mode == 'fixed_per_sample':
+            token = f"{str(path)}::{channel_seed}::{C}::{need_channel}"
+            digest = hashlib.sha256(token.encode("utf-8")).hexdigest()
+            seed_int = int(digest[:16], 16)
+            rng = random.Random(seed_int)
+            chosen = rng.sample(range(C), need_channel)
+            chosen.sort()
+        elif channel_sample_mode == 'random_every_call':
+            chosen = random.sample(range(C), need_channel)
+        elif channel_sample_mode == 'first_n':
+            chosen = list(range(need_channel))
+        else:
+            raise ValueError(f"Unsupported channel_sample_mode: {channel_sample_mode}")
         img = img[chosen, :, :]
     return img

@@ -152,6 +152,28 @@ class SpectralFocusedLoss(nn.Module):
 
         return total_loss, loss_dict
 
+    def set_weights(
+        self,
+        l1_weight=None,
+        sam_weight=None,
+        spatial_weight=None,
+        correlation_weight=None,
+        ssim_weight=None,
+        edge_weight=None
+    ):
+        if l1_weight is not None:
+            self.l1_weight = float(l1_weight)
+        if sam_weight is not None:
+            self.spectral_weight = float(sam_weight)
+        if spatial_weight is not None:
+            self.spatial_weight = float(spatial_weight)
+        if correlation_weight is not None:
+            self.correlation_weight = float(correlation_weight)
+        if ssim_weight is not None:
+            self.ssim_weight = float(ssim_weight)
+        if edge_weight is not None:
+            self.edge_weight = float(edge_weight)
+
     def _spectral_angle_loss(self, pred, target):
         """
         光谱角损失（SAM）
