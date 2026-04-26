@@ -92,7 +92,7 @@ def sam(pred, target):
 #     print(f"损失曲线已保存至 {save_path}")
 
 
-def spectral_curves(pred_hr, true_hr, num_points=10, save_path='spectral_curves.png'):
+def spectral_curves(pred_hr, true_hr, num_points=5, save_path='spectral_curves.png'):
     """随机选取像素点绘制光谱曲线，输入形状 (C, H, W) 或 (1,C,H,W)"""
     if pred_hr.dim() == 4:
         pred_hr = pred_hr.squeeze(0)  # (C,H,W)
@@ -125,8 +125,17 @@ def spectral_curves(pred_hr, true_hr, num_points=10, save_path='spectral_curves.
     print(f"光谱曲线图已保存至 {save_path}")
 
 
-def display_images(pan, ms_up, true_rgb, pred_rgb, error_map, save_path='comparison.png'):
-    """并排显示PAN、上采样MS、真值RGB、预测RGB、误差热力图"""
+def display_images(
+    pan,
+    ms_up,
+    true_rgb,
+    pred_rgb,
+    error_map,
+    upsample_metrics,
+    fusion_metrics,
+    save_path='comparison.png'
+):
+    """并排显示PAN、上采样MS、真值RGB、预测RGB、误差热力图，并标注指标"""
     fig, axes = plt.subplots(1, 5, figsize=(15, 3))
     titles = ['PAN', 'MS (upsampled)', 'Ground Truth', 'Fusion Result', 'Absolute Error']
     images = [pan, ms_up, true_rgb, pred_rgb, error_map]
@@ -137,7 +146,29 @@ def display_images(pan, ms_up, true_rgb, pred_rgb, error_map, save_path='compari
         ax.imshow(img, cmap='gray' if title == 'PAN' else None)
         ax.set_title(title)
         ax.axis('off')
-    plt.tight_layout()
+
+    up_text = (
+        f"Upsample - PSNR: {upsample_metrics['psnr']:.4f}, "
+        f"SSIM: {upsample_metrics['ssim']:.4f}, "
+        f"ERGAS: {upsample_metrics['ergas']:.4f}, "
+        f"SAM: {upsample_metrics['sam']:.4f}"
+    )
+    fusion_text = (
+        f"Fusion   - PSNR: {fusion_metrics['psnr']:.4f}, "
+        f"SSIM: {fusion_metrics['ssim']:.4f}, "
+        f"ERGAS: {fusion_metrics['ergas']:.4f}, "
+        f"SAM: {fusion_metrics['sam']:.4f}"
+    )
+    fig.text(
+        0.5,
+        0.01,
+        f"{up_text}\n{fusion_text}",
+        ha='center',
+        va='bottom',
+        fontsize=9,
+        bbox=dict(facecolor='white', alpha=0.8, edgecolor='none')
+    )
+    plt.tight_layout(rect=(0, 0.12, 1, 1))
     plt.savefig(save_path)
     plt.close()
     print(f"对比图已保存至 {save_path}")
@@ -159,9 +190,9 @@ def main():
 
     # 收集指标
     psnr_list, ssim_list, ergas_list, sam_list = [], [], [], []
+    up_psnr_list, up_ssim_list, up_ergas_list, up_sam_list = [], [], [], []
     # 存储用于可视化的样例
-    sample_idx = 0
-    display_samples = []  # 存储 (pan_np, ms_up_np, true_np, pred_np, error_np)
+    display_samples = []  # 存储 (pan_np, ms_up_np, true_np, pred_np, error_np, up_metrics, fusion_metrics)
     spectral_samples = []  # 存储 (pred_hr, true_hr)
 
     with torch.no_grad():
@@ -170,22 +201,38 @@ def main():
             pan = pan.to(device)
             hr = hr.to(device)
             pred = model(pan, lr)  # (1,9,H,W)
+            ms_up = F.interpolate(lr, size=hr.shape[-2:], mode='bilinear', align_corners=False)
 
             pred = pred.cpu()
+            ms_up = ms_up.cpu()
             hr = hr.cpu()
 
             # 计算指标
-            psnr_list.append(psnr_torch(pred, hr))
-            ssim_list.append(ssim_torch(pred, hr))
-            ergas_list.append(ergas(pred, hr, ratio=config.wald_scale))
-            sam_list.append(sam(pred, hr))
+            fusion_psnr = psnr_torch(pred, hr)
+            fusion_ssim = ssim_torch(pred, hr)
+            fusion_ergas = ergas(pred, hr, ratio=config.wald_scale)
+            fusion_sam = sam(pred, hr)
+
+            up_psnr = psnr_torch(ms_up, hr)
+            up_ssim = ssim_torch(ms_up, hr)
+            up_ergas = ergas(ms_up, hr, ratio=config.wald_scale)
+            up_sam = sam(ms_up, hr)
+
+            psnr_list.append(fusion_psnr)
+            ssim_list.append(fusion_ssim)
+            ergas_list.append(fusion_ergas)
+            sam_list.append(fusion_sam)
+
+            up_psnr_list.append(up_psnr)
+            up_ssim_list.append(up_ssim)
+            up_ergas_list.append(up_ergas)
+            up_sam_list.append(up_sam)
 
             # 保存前4个样本用于图像显示
             if i < 4:
                 # 转numpy并反归一化（如果数据集做了归一化，需要相应处理，假设值在[0,1]）
                 pan_np = pan[0, 0].cpu().numpy()
                 # 上采样lr到HR大小用于显示
-                ms_up = F.interpolate(lr, size=hr.shape[-2:], mode='bilinear', align_corners=False)
                 ms_up_np = ms_up[0, :3].cpu().numpy()  # 取前3通道RGB
                 ms_up_np = np.transpose(ms_up_np, (1, 2, 0))  # (H,W,3)
                 true_np = hr[0, :3].cpu().numpy()
@@ -194,7 +241,19 @@ def main():
                 pred_np = np.transpose(pred_np, (1, 2, 0))
                 # 误差热力图：所有波段的平均绝对误差
                 error = torch.mean(torch.abs(pred - hr), dim=1).squeeze().cpu().numpy()
-                display_samples.append((pan_np, ms_up_np, true_np, pred_np, error))
+                upsample_metrics = {
+                    'psnr': up_psnr,
+                    'ssim': up_ssim,
+                    'ergas': up_ergas,
+                    'sam': up_sam
+                }
+                fusion_metrics = {
+                    'psnr': fusion_psnr,
+                    'ssim': fusion_ssim,
+                    'ergas': fusion_ergas,
+                    'sam': fusion_sam
+                }
+                display_samples.append((pan_np, ms_up_np, true_np, pred_np, error, upsample_metrics, fusion_metrics))
 
             # 保存第一个样本用于光谱曲线
             if i == 0:
@@ -207,19 +266,35 @@ def main():
     define_path(config.output_dir)
 
     # 打印指标表格
-    metrics = {
+    fusion_avg_metrics = {
         'PSNR (dB)': np.mean(psnr_list),
         'SSIM': np.mean(ssim_list),
         'ERGAS': np.mean(ergas_list),
         'SAM (deg)': np.mean(sam_list)
     }
+
+    upsample_avg_metrics = {
+        'PSNR (dB)': np.mean(up_psnr_list),
+        'SSIM': np.mean(up_ssim_list),
+        'ERGAS': np.mean(up_ergas_list),
+        'SAM (deg)': np.mean(up_sam_list)
+    }
+
     print("\n========== 全参考指标（验证集平均） ==========")
-    for key, value in metrics.items():
+    print("---- 原始MS直接上采样 ----")
+    for key, value in upsample_avg_metrics.items():
+        print(f"{key}: {value:.4f}")
+    print("---- 融合结果 ----")
+    for key, value in fusion_avg_metrics.items():
         print(f"{key}: {value:.4f}")
 
     # 保存指标到文本文件
     with open(f'{config.output_dir}/metrics.txt', 'w') as f:
-        for key, value in metrics.items():
+        f.write("=== 原始MS直接上采样 ===\n")
+        for key, value in upsample_avg_metrics.items():
+            f.write(f"{key}: {value:.4f}\n")
+        f.write("\n=== 融合结果 ===\n")
+        for key, value in fusion_avg_metrics.items():
             f.write(f"{key}: {value:.4f}\n")
 
     # # 损失曲线（需要事先保存loss_history.csv）
@@ -228,11 +303,11 @@ def main():
     # 光谱曲线
     if spectral_samples:
         pred_hr, true_hr = spectral_samples[0]
-        spectral_curves(pred_hr, true_hr, num_points=10,save_path=f'{config.output_dir}/spectral_curves.png')
+        spectral_curves(pred_hr, true_hr, num_points=5,save_path=f'{config.output_dir}/spectral_curves.png')
 
     # 并排显示图像
-    for idx, (pan_np, ms_up_np, true_np, pred_np, error_np) in enumerate(display_samples):
-        display_images(pan_np, ms_up_np, true_np, pred_np, error_np,
+    for idx, (pan_np, ms_up_np, true_np, pred_np, error_np, upsample_metrics, fusion_metrics) in enumerate(display_samples):
+        display_images(pan_np, ms_up_np, true_np, pred_np, error_np, upsample_metrics, fusion_metrics,
                        save_path=f'{config.output_dir}/comparison_sample_{idx}.png')
 
     print("可视化完成！")

@@ -1,3 +1,4 @@
+"用于遍历过程checkpoint文件，计算验证集损失并可视化"
 import torch
 import numpy as np
 from config import Config
