@@ -16,16 +16,16 @@ class Config(dict):
     # 保存与日志
     # experiment_name = "stage pansharpening_v1"
     # experiment_name = "stage pansharpening_v2"  # 模型名
-    log_dir = "tensor_data_model2-train3"  # tensorboard 路径
+    log_dir = root_path+"tensor_data/model2-train5"  # tensorboard 路径
     save_interval = 20  # 每隔多少epoch保存一次
-    save_dir = root_path+r"\checkpoints\model2-train3"  # 保存点路径
+    save_dir = root_path+"checkpoints/model2-train5"  # 保存点路径
 
     resume = False  # 是否从指定检查点恢复
     resume_ckp= find_latest_file(save_dir,extension='.pth')
 
     # 初始化使用的模型
     start_model=False
-    start_ckp = r'checkpoints\model2-train2\best.pth'
+    start_ckp = root_path+"checkpoints/model2-train2/best.pth"
 
     # 训练参数（丹炉）
     stage1_epochs = 1200
@@ -77,15 +77,21 @@ class Config(dict):
     pan_channels = 1  # 全色波段数
     ms_channels=9  # 多通道波段数
     # 路径
-    train_hr_dir = root_path+r"data/train"  # hr训练集
-    val_hr_dir = root_path+r"data/val"  # hr测试集
+    train_hr_dir = root_path+"data/cutdata/train"  # hr训练集
+    val_hr_dir = root_path+"data/cutdata/val"  # hr测试集
     # io函数
     list_func=staticmethod(partial(list_files,include_ext='.mat',recursive=True))  # 读列表函数
-    channel_sample_mode = 'fixed_per_sample'
-    channel_seed = 2026
+    # 旧随机抽通道配置，取消注释可回退：
+    # channel_sample_mode = 'fixed_per_sample'
+    # channel_seed = 2026
+    # read_func=staticmethod(partial(_load_image, need_channel=ms_channels,
+    #                                channel_sample_mode=channel_sample_mode,
+    #                                channel_seed=channel_seed))
+    channel_sample_mode = 'known_filter_bank'
+    filter_bank_dir = root_path+"data/filter_banks"
     read_func=staticmethod(partial(_load_image, need_channel=ms_channels,
                                    channel_sample_mode=channel_sample_mode,
-                                   channel_seed=channel_seed))  # 读文件函数
+                                   filter_bank_dir=filter_bank_dir))  # 读文件函数
 
     # wald参数
     use_wald=True  # 是否wald降采样生成
@@ -134,7 +140,7 @@ class Config(dict):
     # window_size = 8  # 窗口大小
 
     # # # 训练完成测试运行结果配置
-    # test_hr_ms_dir=root_path+r'data/test'  # 可视化参数路径
+    # test_hr_ms_dir=root_path+r'data/cutdata/test'  # 可视化参数路径
     # # result_dir = "results"  # unused
     # test_batch_size=2
     # test_num_workers=2

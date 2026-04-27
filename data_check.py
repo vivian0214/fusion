@@ -259,10 +259,10 @@ def _save_gray_png(mean_img: np.ndarray, output_path: Path) -> None:
 def _mean_gray_from_hwc(arr: np.ndarray) -> np.ndarray:
     arr = np.asarray(arr, dtype=np.float64)
     valid_mask = np.isfinite(arr) & (np.abs(arr) < NODATA_ABS_THRESHOLD)
-    clean = np.where(valid_mask, arr, np.nan)
-    with np.errstate(invalid="ignore"):
-        mean_img = np.nanmean(clean, axis=2)
-    mean_img = np.nan_to_num(mean_img, nan=0.0, posinf=0.0, neginf=0.0)
+    clean = np.where(valid_mask, arr, 0.0)
+    counts = valid_mask.sum(axis=2)
+    sums = clean.sum(axis=2)
+    mean_img = np.divide(sums, counts, out=np.zeros_like(sums, dtype=np.float64), where=counts > 0)
     return mean_img
 
 
