@@ -407,6 +407,124 @@ def read_mat2dict(matpath):
 
 
 ##########  visualize  #####################
+class _ScalarCompatibleColorScale:
+    """Adapter for spectral 0.24 ColorScale with numpy 2.x apply_along_axis."""
+
+    def __init__(self, scale):
+        self._scale = scale
+
+    def set_range(self, vmin, vmax):
+        return self._scale.set_range(vmin, vmax)
+
+    def __call__(self, val):
+        val = np.asarray(val).reshape(-1)[0]
+        return self._scale(float(val))
+
+    def __getattr__(self, name):
+        return getattr(self._scale, name)
+
+
+def _make_cube_top_image(data, bands):
+    rgb = np.take(data, bands, axis=2).astype(np.float32)
+    rgb = np.nan_to_num(rgb, nan=0.0, posinf=0.0, neginf=0.0)
+    out = np.zeros_like(rgb, dtype=np.uint8)
+
+    for i in range(3):
+        channel = rgb[:, :, i]
+        low, high = np.percentile(channel, [2, 98])
+        if high <= low:
+            low, high = channel.min(), channel.max()
+        if high > low:
+            channel = np.clip(channel, low, high)
+            out[:, :, i] = ((channel - low) / (high - low) * 255).astype(np.uint8)
+
+    return Image.fromarray(out)
+
+
+def draw_spectral_img(data, band_index=0, bands=None, mode="gray", wx_gl_depth_size=16,
+    title=None, **kwargs):
+    """
+    显示高光谱立方体。
+
+    Parameters
+    ----------
+    data : ndarray
+        高光谱数据，格式为 (w, h, c)。
+
+    band_index : int
+        灰度模式下使用的通道索引，从 0 开始。
+
+    bands : list[int] or tuple[int, int, int] or None
+        RGB 模式下使用的三个通道索引，例如 [29, 19, 9]。
+
+    mode : str
+        "gray" 表示灰度封面。
+        "rgb" 表示伪彩色封面。
+
+    wx_gl_depth_size : int
+        OpenGL 深度缓存设置。
+
+    title : str or None
+        窗口标题。
+
+    **kwargs
+        传递给 spectral.view_cube() 的其他参数。
+    """
+
+    data = np.asarray(data)
+    if data.ndim != 3:
+        raise ValueError(
+            f"data 必须是三维数组，格式应为 (w, h, c)，但当前 shape 是 {data.shape}"
+        )
+
+    data = np.nan_to_num(data.astype(np.float32), nan=0.0, posinf=0.0, neginf=0.0)
+    num_bands = data.shape[2]
+
+    def check_band(idx):
+        if not isinstance(idx, int):
+            raise TypeError("通道索引必须是整数")
+        if idx < 0 or idx >= num_bands:
+            raise ValueError(
+                f"通道索引 {idx} 超出范围。当前数据共有 {num_bands} 个通道，"
+                f"合法范围是 0 到 {num_bands - 1}"
+            )
+
+    if mode == "gray":
+        check_band(band_index)
+        display_bands = [band_index, band_index, band_index]
+
+    elif mode == "rgb":
+        if bands is None:
+            bands = [29, 19, 9]
+
+        if len(bands) != 3:
+            raise ValueError("RGB 模式下 bands 必须包含 3 个通道索引")
+
+        for idx in bands:
+            check_band(idx)
+
+        display_bands = list(bands)
+
+    else:
+        raise ValueError("mode 只能是 'gray' 或 'rgb'")
+
+    spectral.settings.WX_GL_DEPTH_SIZE = wx_gl_depth_size
+    if "scale" not in kwargs:
+        from spectral.graphics.colorscale import create_default_color_scale
+        kwargs["scale"] = _ScalarCompatibleColorScale(create_default_color_scale(256))
+    if mode == "rgb" and "top" not in kwargs:
+        kwargs["top"] = _make_cube_top_image(data, display_bands)
+
+    viewer = spectral.view_cube(
+        data,
+        bands=display_bands,
+        title=title,
+        **kwargs
+    )
+
+    return viewer
+
+
 def show_with_plt(data):
     if np.sum(data) == 0:
         raise ValueError('data is empty')
@@ -732,7 +850,6 @@ def wavenumber_to_wavelength(wavenumber, unit='um', wavenumber_unit='cm'):
     if np.isscalar(wavenumber):
         return wavelength.item() if hasattr(wavelength, 'item') else wavelength
     return wavelength
-
 
 
 # 示例用法

@@ -5,7 +5,9 @@ import random
 import hashlib
 
 def _load_image(path, need_channel, channel_sample_mode='fixed_per_sample', channel_seed=42):
-    """加载图像，支持多种格式"""
+    """加载图像，支持多种格式
+    return: [C, H, W] 的 numpy 数组
+    """
     if path.suffix == '.npz':
         img = np.load(path)
         img=img['hr']
@@ -34,6 +36,8 @@ def _load_image(path, need_channel, channel_sample_mode='fixed_per_sample', chan
 
     else:
         raise ValueError(f"不支持的文件格式: {path}")
+    if need_channel==-1:
+        return img
     C=img.shape[0]
     if C > need_channel:
         if channel_sample_mode == 'fixed_per_sample':

@@ -95,7 +95,42 @@ def visual_data(data_dir,load_func,save_dir):
         save_png(img[0,:,:],output_name=save_dir+'/'+name)
         save_histogram(img[0,:,:], output_name=save_dir+'/'+name+'_hist')
 
+# from myfunction.model_functions import _load_image
+# visual_data(data_dir=r'data\test',load_func=_load_image,save_dir=r'data\visual\test')
+
+def draw_wald(data_list,save_dir, bands=None, block=True):
+    from myfunction.common_functions import define_path,draw_spectral_img
+    from myfunction.model_functions import _load_image
+    define_path(save_dir)
+    viewers = []
+    if bands is None:
+        bands = [0, 1, 2]
+    for path in data_list:
+        path=Path(path)
+        hr=_load_image(path=path,need_channel=-1)
+        hr = np.transpose(hr, (1,2,0)) # [C, H, W] -> [H, W, C]
+        viewer=draw_spectral_img(hr, mode='rgb', title=path.stem,bands=bands)
+        viewers.append(viewer)
+
+    if block:
+        import wx
+        app = wx.GetApp()
+        if app is not None:
+            app.MainLoop()
+    return viewers
 
 if __name__=='__main__':
-    from myfunction.model_functions import _load_image
-    visual_data(data_dir=r'data\test',load_func=_load_image,save_dir=r'data\visual\test')
+    data_list=[r'D:\project\python\fusion\data\test\14split_04.mat']
+            #    r'D:\project\python\fusion\data\test\1split_07.mat',
+            #    r'D:\project\python\fusion\data\test\2split_06.mat',
+            #    r'D:\project\python\fusion\data\test\3split_05.mat',
+            #    r'D:\project\python\fusion\data\test\4split_04.mat',
+            #    r'D:\project\python\fusion\data\test\6split_05.mat',
+            #    r'D:\project\python\fusion\data\test\7split_05.mat',
+            #    r'D:\project\python\fusion\data\test\8split_05.mat',
+            #    r'D:\project\python\fusion\data\test\9split_04.mat',
+            #    r'D:\project\python\fusion\data\test\13split_02.mat',
+            #    r'D:\project\python\fusion\data\test\14split_04.mat'
+            # r'D:\project\python\fusion\data\test\chikusei10.npz'
+    save_dir=r'results\preprocess\\'
+    draw_wald(data_list,save_dir)

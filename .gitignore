@@ -13,6 +13,7 @@ env/
 
 # 数据与模型文件（根据实际情况调整）
 data/
+dataold/
 board_data/
 tensor_data/
 results/
