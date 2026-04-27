@@ -21,6 +21,7 @@ class Config(dict):
     save_dir = root_path+"checkpoints/model2-train5"  # 保存点路径
 
     resume = False  # 是否从指定检查点恢复
+    latest_interval = 5
     resume_ckp= find_latest_file(save_dir,extension='.pth')
 
     # 初始化使用的模型
@@ -67,11 +68,21 @@ class Config(dict):
 
     # 运行参数（火候）
     device = 'cuda'
+    pin_memory = True
+    persistent_workers = True
+    prefetch_factor = 2
+    non_blocking = True
+    set_to_none = True
+    cudnn_benchmark = True
+    use_amp = False
+    profile_timing = False
+    val_interval = 1
     num_workers = 16  # 数据加载线程数
     train_batch_size = 16  # 训练集batch
     val_batch_size = 16  # 测试集batch
     warmup_epochs = 5  # 学习率预热
     warm_factor=0.1
+    num_workers = 4
 
     # 训练集数据预处理参数
     pan_channels = 1  # 全色波段数
@@ -88,6 +99,10 @@ class Config(dict):
     #                                channel_sample_mode=channel_sample_mode,
     #                                channel_seed=channel_seed))
     channel_sample_mode = 'known_filter_bank'
+    train_hr_dir = root_path+"data/cutdata_9ch/train"
+    val_hr_dir = root_path+"data/cutdata_9ch/val"
+    # train_hr_dir = root_path+"data/cutdata/train"
+    # val_hr_dir = root_path+"data/cutdata/val"
     filter_bank_dir = root_path+"data/filter_banks"
     read_func=staticmethod(partial(_load_image, need_channel=ms_channels,
                                    channel_sample_mode=channel_sample_mode,

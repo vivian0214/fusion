@@ -17,11 +17,16 @@ class TestConfig(dict):
     device = "cuda"
     test_batch_size = 1
     test_num_workers = 0
+    test_pin_memory = False
+    persistent_workers = False
+    prefetch_factor = 2
+    non_blocking = True
+    use_amp = False
 
     # data
     pan_channels = 1
     ms_channels = 9
-    test_hr_ms_dir = root_path / "data" / "cutdata" / "test"
+    test_hr_ms_dir = root_path / "data" / "cutdata_9ch" / "test"
     list_func = staticmethod(partial(list_files, recursive=True))
     # 旧随机抽通道配置，取消注释可回退：
     # channel_sample_mode = 'fixed_per_sample'

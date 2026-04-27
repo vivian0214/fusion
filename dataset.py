@@ -3,7 +3,7 @@ import torch
 from torch.utils.data import Dataset,DataLoader
 import cv2
 import random
-from typing import Any, Callable, List, Optional, Tuple
+from typing import Any, Callable, Dict, List, Optional, Tuple
 
 class _PansharpeningDataset(Dataset):
     """全色锐化数据集，支持Wald协议"""
@@ -170,6 +170,26 @@ class _PansharpeningDataset(Dataset):
         raise ValueError(f'Unsupported norm_mode: {self.norm_mode}')
 
 
+def _make_loader_kwargs(
+        batch_size: int,
+        shuffle: bool,
+        num_workers: int,
+        pin_memory: bool,
+        drop_last: bool,
+        config) -> Dict[str, Any]:
+    kwargs = {
+        "batch_size": batch_size,
+        "shuffle": shuffle,
+        "num_workers": num_workers,
+        "pin_memory": pin_memory,
+        "drop_last": drop_last,
+    }
+    if num_workers > 0:
+        kwargs["persistent_workers"] = getattr(config, "persistent_workers", False)
+        kwargs["prefetch_factor"] = getattr(config, "prefetch_factor", 2)
+    return kwargs
+
+
 def get_train_loaders(config):
     """获取训练和验证数据加载器"""
     if config.split_data:  # 比例f划分测试训练
@@ -204,18 +224,25 @@ def get_train_loaders(config):
 
     train_loader = DataLoader(
         train_dataset,
-        batch_size=config.train_batch_size,
-        shuffle=True,
-        num_workers=config.num_workers,
-        pin_memory=True,
-        drop_last=True
+        **_make_loader_kwargs(
+            batch_size=config.train_batch_size,
+            shuffle=True,
+            num_workers=config.num_workers,
+            pin_memory=getattr(config, "pin_memory", True),
+            drop_last=True,
+            config=config,
+        ),
     )
     val_loader = DataLoader(
         val_dataset,
-        batch_size=config.val_batch_size,
-        shuffle=False,
-        num_workers=config.num_workers,
-        pin_memory=True
+        **_make_loader_kwargs(
+            batch_size=config.val_batch_size,
+            shuffle=False,
+            num_workers=config.num_workers,
+            pin_memory=getattr(config, "pin_memory", True),
+            drop_last=False,
+            config=config,
+        ),
     )
 
     return train_loader, val_loader
@@ -237,11 +264,14 @@ def get_test_loaders(config):
 
     test_loader = DataLoader(
         test_dataset,
-        batch_size=config.test_batch_size,
-        shuffle=True,
-        num_workers=config.test_num_workers,
-        pin_memory=False,
-        drop_last=True
+        **_make_loader_kwargs(
+            batch_size=config.test_batch_size,
+            shuffle=True,
+            num_workers=config.test_num_workers,
+            pin_memory=getattr(config, "test_pin_memory", False),
+            drop_last=True,
+            config=config,
+        ),
     )
 
     return test_loader

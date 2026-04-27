@@ -11,6 +11,19 @@ from loss import SpectralFocusedLoss
 import os
 import time
 
+
+def _use_amp(config):
+    return bool(getattr(config, 'use_amp', False)) and str(config.device).startswith('cuda')
+
+
+def _sync_if_needed(config):
+    if getattr(config, 'profile_timing', False) and str(config.device).startswith('cuda'):
+        torch.cuda.synchronize()
+
+
+def _to_device(tensor, config):
+    return tensor.to(config.device, non_blocking=getattr(config, 'non_blocking', False))
+
 def save_checkpoint(state, filename):
     """保存检查点"""
     torch.save(state, filename)
@@ -100,30 +113,59 @@ def apply_training_stage(model, criterion, config, stage_name):
 
     raise ValueError(f'Unsupported stage_name: {stage_name}')
 
-def train_epoch(model, train_loader, criterion, optimizer, config, writer, global_step):
+def train_epoch(model, train_loader, criterion, optimizer, config, writer, global_step, scaler=None):
     """训练一个epoch"""
     model.train()
     total_loss = 0.0
     total_l1 = 0.0
     total_sam = 0.0
+    timing = {'data': 0.0, 'forward_loss': 0.0, 'backward': 0.0, 'optimizer': 0.0}
+    end_time = time.perf_counter()
+    amp_enabled = _use_amp(config)
     for lr, pan, hr in train_loader:
-        pan = pan.to(config.device)
-        ms = lr.to(config.device)
-        gt = hr.to(config.device)
+        _sync_if_needed(config)
+        timing['data'] += time.perf_counter() - end_time
 
-        optimizer.zero_grad()
-        output = model(pan, ms)
-        loss, loss_dict = criterion(output, gt,pan)
-        loss.backward()
+        pan = _to_device(pan, config)
+        ms = _to_device(lr, config)
+        gt = _to_device(hr, config)
+
+        optimizer.zero_grad(set_to_none=getattr(config, 'set_to_none', True))
+        _sync_if_needed(config)
+        forward_start = time.perf_counter()
+        with torch.amp.autocast('cuda', enabled=amp_enabled):
+            output = model(pan, ms)
+            loss, loss_dict = criterion(output, gt, pan)
+        _sync_if_needed(config)
+        timing['forward_loss'] += time.perf_counter() - forward_start
+
+        backward_start = time.perf_counter()
+        if amp_enabled and scaler is not None:
+            scaler.scale(loss).backward()
+        else:
+            loss.backward()
         clip_norm = getattr(config, 'grad_clip_norm', None)
         if clip_norm is not None and clip_norm > 0:
+            if amp_enabled and scaler is not None:
+                scaler.unscale_(optimizer)
             torch.nn.utils.clip_grad_norm_(model.parameters(), max_norm=clip_norm)
-        optimizer.step()
+        _sync_if_needed(config)
+        timing['backward'] += time.perf_counter() - backward_start
+
+        optim_start = time.perf_counter()
+        if amp_enabled and scaler is not None:
+            scaler.step(optimizer)
+            scaler.update()
+        else:
+            optimizer.step()
+        _sync_if_needed(config)
+        timing['optimizer'] += time.perf_counter() - optim_start
 
         total_loss += loss.item()
         total_l1 += loss_dict['l1']
         total_sam += loss_dict['sam']
         global_step += 1
+        end_time = time.perf_counter()
 
         # # 每100步记录损失
         # if global_step % 100 == 0:
@@ -134,7 +176,7 @@ def train_epoch(model, train_loader, criterion, optimizer, config, writer, globa
     avg_loss = total_loss / len(train_loader)
     avg_l1 = total_l1 / len(train_loader)
     avg_sam = total_sam / len(train_loader)
-    return avg_loss, avg_l1, avg_sam, global_step
+    return avg_loss, avg_l1, avg_sam, global_step, timing
 
 def validate_epoch(model, val_loader, criterion, config):
     """验证一个epoch"""
@@ -142,13 +184,15 @@ def validate_epoch(model, val_loader, criterion, config):
     total_loss = 0.0
     total_l1 = 0.0
     total_sam = 0.0
+    amp_enabled = _use_amp(config)
     with torch.no_grad():
         for lr, pan, hr in val_loader:
-            pan = pan.to(config.device)
-            ms = lr.to(config.device)
-            gt = hr.to(config.device)
-            output = model(pan, ms)
-            loss, loss_dict = criterion(output, gt,pan)
+            pan = _to_device(pan, config)
+            ms = _to_device(lr, config)
+            gt = _to_device(hr, config)
+            with torch.amp.autocast('cuda', enabled=amp_enabled):
+                output = model(pan, ms)
+                loss, loss_dict = criterion(output, gt, pan)
             total_loss += loss.item()
             total_l1 += loss_dict['l1']
             total_sam += loss_dict['sam']
@@ -219,9 +263,12 @@ def log_images(writer, epoch, val_loader, model, config, num_samples=4):
 def train(config):
     """主训练流程"""
     # 1. 初始化
+    if str(config.device).startswith('cuda'):
+        torch.backends.cudnn.benchmark = getattr(config, 'cudnn_benchmark', True)
     writer = setup_logger(config)
     train_loader, val_loader = get_train_loaders(config)
     model, criterion, optimizer, scheduler = setup_model(config)
+    scaler = torch.amp.GradScaler('cuda', enabled=_use_amp(config))
     os.makedirs(config.save_dir, exist_ok=True)
     # 指定模型初始化
     if config.start_model is True and os.path.isfile(config.start_ckp):
@@ -240,6 +287,8 @@ def train(config):
         model.load_state_dict(checkpoint['model_state_dict'])
         optimizer.load_state_dict(checkpoint['optimizer_state_dict'])
         scheduler.load_state_dict(checkpoint['scheduler_state_dict'])
+        if 'scaler_state_dict' in checkpoint:
+            scaler.load_state_dict(checkpoint['scaler_state_dict'])
         start_epoch = checkpoint['epoch'] + 1
         best_val_loss = checkpoint.get('best_val_loss', float('inf'))
         print(f"Resumed from epoch {start_epoch}, best val loss: {best_val_loss:.4f}")
@@ -264,12 +313,21 @@ def train(config):
             print(f"Switch training stage -> {stage_name}")
 
         # 训练
-        train_loss, train_l1, train_sam, global_step = train_epoch(
-            model, train_loader, criterion, optimizer, config, writer, global_step
+        train_start = time.perf_counter()
+        train_loss, train_l1, train_sam, global_step, train_timing = train_epoch(
+            model, train_loader, criterion, optimizer, config, writer, global_step, scaler
         )
+        train_elapsed = time.perf_counter() - train_start
 
         # 验证
-        val_loss, val_l1, val_sam = validate_epoch(model, val_loader, criterion, config)
+        val_interval = max(1, int(getattr(config, 'val_interval', 1)))
+        run_val = ((epoch + 1) % val_interval == 0) or (epoch == start_epoch) or (epoch + 1 == config.num_epochs)
+        val_elapsed = 0.0
+        val_loss = val_l1 = val_sam = None
+        if run_val:
+            val_start = time.perf_counter()
+            val_loss, val_l1, val_sam = validate_epoch(model, val_loader, criterion, config)
+            val_elapsed = time.perf_counter() - val_start
 
 
         # # 每10个epoch记录图像
@@ -278,33 +336,54 @@ def train(config):
 
         # 打印信息
         elapsed = time.time() - start_time
+        val_text = (
+            f"Val Loss: {val_loss:.4f} (L1: {val_l1:.4f}, SAM: {val_sam:.4f}) "
+            if run_val else f"Val: skipped(interval={val_interval}) "
+        )
         print(f"Epoch [{epoch+1}/{config.num_epochs}] "
               f"Stage: {stage_name} "
               f"Train Loss: {train_loss:.4f} (L1: {train_l1:.4f}, SAM: {train_sam:.4f}) "
-              f"Val Loss: {val_loss:.4f} (L1: {val_l1:.4f}, SAM: {val_sam:.4f}) "
+              f"{val_text}"
               f"Time: {elapsed:.2f}s"
               )
+        if getattr(config, 'profile_timing', False):
+            print(
+                "Timing "
+                f"train={train_elapsed:.2f}s "
+                f"val={val_elapsed:.2f}s "
+                f"data={train_timing['data']:.2f}s "
+                f"forward_loss={train_timing['forward_loss']:.2f}s "
+                f"backward={train_timing['backward']:.2f}s "
+                f"optimizer={train_timing['optimizer']:.2f}s"
+            )
 
         # 1. 保存最新模型
-        latest_checkpoint = {
-            'epoch': epoch,
-            'model_state_dict': model.state_dict(),
-            'optimizer_state_dict': optimizer.state_dict(),
-            'scheduler_state_dict': scheduler.state_dict(),
-            'train_loss': train_loss,
-            'val_loss': val_loss,
-            'best_val_loss': best_val_loss,
-        }
-        save_checkpoint(latest_checkpoint, os.path.join(config.save_dir, 'latest.pth'))
+        checkpoint_val_loss = val_loss if run_val else best_val_loss
+        latest_interval = getattr(config, 'latest_interval', 1)
+        if latest_interval is not None and (
+            (epoch + 1) % int(latest_interval) == 0 or epoch == start_epoch or epoch + 1 == config.num_epochs
+        ):
+            latest_checkpoint = {
+                'epoch': epoch,
+                'model_state_dict': model.state_dict(),
+                'optimizer_state_dict': optimizer.state_dict(),
+                'scheduler_state_dict': scheduler.state_dict(),
+                'scaler_state_dict': scaler.state_dict(),
+                'train_loss': train_loss,
+                'val_loss': checkpoint_val_loss,
+                'best_val_loss': best_val_loss,
+            }
+            save_checkpoint(latest_checkpoint, os.path.join(config.save_dir, 'latest.pth'))
 
         # 2. 保存最佳模型（基于验证损失）
-        if val_loss < best_val_loss:
+        if run_val and val_loss < best_val_loss:
             best_val_loss = val_loss
             best_checkpoint = {
                 'epoch': epoch,
                 'model_state_dict': model.state_dict(),
                 'optimizer_state_dict': optimizer.state_dict(),
                 'scheduler_state_dict': scheduler.state_dict(),
+                'scaler_state_dict': scaler.state_dict(),
                 'train_loss': train_loss,
                 'val_loss': val_loss,
                 'best_val_loss': best_val_loss,
@@ -319,8 +398,9 @@ def train(config):
                 'model_state_dict': model.state_dict(),
                 'optimizer_state_dict': optimizer.state_dict(),
                 'scheduler_state_dict': scheduler.state_dict(),
+                'scaler_state_dict': scaler.state_dict(),
                 'train_loss': train_loss,
-                'val_loss': val_loss,
+                'val_loss': checkpoint_val_loss,
                 'best_val_loss': best_val_loss,
             }
             save_checkpoint(epoch_checkpoint, os.path.join(config.save_dir, f'epoch_{epoch + 1}.pth'))
@@ -328,8 +408,9 @@ def train(config):
             # tensorboard记录
             lr = optimizer.param_groups[0]['lr']
 
-            log_epoch(writer, epoch, train_loss, train_l1, train_sam,
-                      val_loss, val_l1, val_sam, lr)
+            if run_val:
+                log_epoch(writer, epoch, train_loss, train_l1, train_sam,
+                          val_loss, val_l1, val_sam, lr)
 
         # 更新学习率
         scheduler.step()
