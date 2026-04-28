@@ -25,13 +25,27 @@ class PansharpeningNet(nn.Module):
         super().__init__()
         self.config = config
 
-        # 配置兼容：新参数缺省时自动回退到旧参数。
-        self.ms_layers = getattr(config, "trans_num_layers_ms", getattr(config, "trans_num_layers", 4))
-        self.pan_layers = getattr(config, "trans_num_layers_pan", max(1, self.ms_layers // 2))
-        self.cross_layers = max(0, getattr(config, "cross_num_layers", 1))
+        self.ms_layers = config.trans_num_layers_ms
+        self.pan_layers = config.trans_num_layers_pan
+        self.cross_layers = config.cross_num_layers
 
-        base_window = getattr(config, "trans_window_size", 8)
-        hier_ratio = max(1, getattr(config, "trans_window_ratio", getattr(config, "wald_scale", 2)))
+        if self.ms_layers <= 0:
+            raise ValueError(f"trans_num_layers_ms should > 0, got {self.ms_layers}")
+        if self.pan_layers <= 0:
+            raise ValueError(f"trans_num_layers_pan should > 0, got {self.pan_layers}")
+        if self.cross_layers < 0:
+            raise ValueError(f"cross_num_layers should >= 0, got {self.cross_layers}")
+        if self.cross_layers > self.ms_layers:
+            raise ValueError(
+                f"cross_num_layers({self.cross_layers}) should <= trans_num_layers_ms({self.ms_layers})"
+            )
+
+        base_window = config.trans_window_size
+        hier_ratio = config.trans_window_ratio
+        if base_window <= 0:
+            raise ValueError(f"trans_window_size should > 0, got {base_window}")
+        if hier_ratio <= 0:
+            raise ValueError(f"trans_window_ratio should > 0, got {hier_ratio}")
 
         # 阶段1: 浅层特征提取（含 PAN 高频引导分支）
         self.shallow_extract = ShallowExtraction(
@@ -70,8 +84,12 @@ class PansharpeningNet(nn.Module):
         )
 
         # 阶段3: 在 MS 后 n 层叠加 CrossAttentionDecoder
-        cross_heads = config.cross_num_heads if getattr(config, "cross_num_heads", 0) > 0 else config.trans_num_heads
-        cross_window = getattr(config, "cross_window_size", base_window)
+        cross_heads = config.cross_num_heads
+        cross_window = config.cross_window_size
+        if cross_heads <= 0:
+            raise ValueError(f"cross_num_heads should > 0, got {cross_heads}")
+        if cross_window <= 0:
+            raise ValueError(f"cross_window_size should > 0, got {cross_window}")
         self.cross_decoders = nn.ModuleList(
             [
                 CrossAttentionDecoder(
@@ -89,8 +107,9 @@ class PansharpeningNet(nn.Module):
             in_dim=config.shallow_feat_dim,
             out_channels=config.ms_channels,
             num_layers=config.recon_layers_num,
+            kernel_size=config.recon_kernel_size,
         )
-        alpha_init = float(getattr(config, "residual_alpha_init", 0.2))
+        alpha_init = float(config.residual_alpha_init)
         self.residual_alpha = nn.Parameter(torch.tensor(alpha_init, dtype=torch.float32))
 
     def _select_pan_state(self, pan_states, tail_idx):

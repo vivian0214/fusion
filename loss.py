@@ -24,8 +24,8 @@ class SpectralFocusedLoss(nn.Module):
     针对2:1比例和光谱优先需求优化
     """
 
-    def __init__(self, l1_weight=1, sam_weight=0, spatial_weight=0,
-                 correlation_weight=0, ssim_weight=0, edge_weight=0, supervised_flag=True):
+    def __init__(self, l1_weight, sam_weight, spatial_weight,
+                 correlation_weight, ssim_weight, edge_weight, supervised_flag):
         """
         Args:
             l1_weight: l1损失权重，有监督参数
@@ -156,25 +156,19 @@ class SpectralFocusedLoss(nn.Module):
 
     def set_weights(
         self,
-        l1_weight=None,
-        sam_weight=None,
-        spatial_weight=None,
-        correlation_weight=None,
-        ssim_weight=None,
-        edge_weight=None
+        l1_weight,
+        sam_weight,
+        spatial_weight,
+        correlation_weight,
+        ssim_weight,
+        edge_weight
     ):
-        if l1_weight is not None:
-            self.l1_weight = float(l1_weight)
-        if sam_weight is not None:
-            self.spectral_weight = float(sam_weight)
-        if spatial_weight is not None:
-            self.spatial_weight = float(spatial_weight)
-        if correlation_weight is not None:
-            self.correlation_weight = float(correlation_weight)
-        if ssim_weight is not None:
-            self.ssim_weight = float(ssim_weight)
-        if edge_weight is not None:
-            self.edge_weight = float(edge_weight)
+        self.l1_weight = float(l1_weight)
+        self.spectral_weight = float(sam_weight)
+        self.spatial_weight = float(spatial_weight)
+        self.correlation_weight = float(correlation_weight)
+        self.ssim_weight = float(ssim_weight)
+        self.edge_weight = float(edge_weight)
 
     def _spectral_angle_loss(self, pred, target):
         """

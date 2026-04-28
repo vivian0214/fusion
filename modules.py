@@ -63,26 +63,21 @@ def _scaled_dot_attn(
 ):
     """
     统一注意力计算入口:
-    - 优先使用 PyTorch 原生 SDP 注意力
-    - 低版本自动回退到手写 matmul/softmax
+    - 使用 PyTorch 原生 SDP 注意力
     q/k/v 形状均为 [B*, heads, N, head_dim]
     """
     q = q * scale
-    if hasattr(F, "scaled_dot_product_attention"):
-        return F.scaled_dot_product_attention(q, k, v, attn_mask=attn_bias, dropout_p=0.0)
-
-    attn = q @ k.transpose(-2, -1)
-    if attn_bias is not None:
-        attn = attn + attn_bias
-    attn = attn.softmax(dim=-1)
-    return attn @ v
+    if not hasattr(F, "scaled_dot_product_attention"):
+        raise RuntimeError("torch.nn.functional.scaled_dot_product_attention is required")
+    return F.scaled_dot_product_attention(q, k, v, attn_mask=attn_bias, dropout_p=0.0)
 
 
 class ShallowExtraction(nn.Module):
     """浅层特征提取: 分别对 PAN/MS 做两层卷积，输出同维特征。"""
 
-    def __init__(self, pan_channels=1, ms_channels=9, feat_dim=64, kernel_size=3):
+    def __init__(self, pan_channels, ms_channels, feat_dim, kernel_size):
         super().__init__()
+        self.pan_channels = pan_channels
         self.pan_conv = nn.Sequential(
             nn.Conv2d(pan_channels, feat_dim // 2, kernel_size, padding=kernel_size // 2),
             nn.ReLU(inplace=True),
@@ -97,7 +92,7 @@ class ShallowExtraction(nn.Module):
         )
         # PAN 高频引导语义分支：先提高频，再映射到 feat_dim。
         self.pan_hf_conv = nn.Sequential(
-            nn.Conv2d(1, feat_dim // 2, kernel_size, padding=kernel_size // 2),
+            nn.Conv2d(pan_channels, feat_dim // 2, kernel_size, padding=kernel_size // 2),
             nn.ReLU(inplace=True),
             nn.Conv2d(feat_dim // 2, feat_dim, kernel_size, padding=kernel_size // 2),
             nn.ReLU(inplace=True),
@@ -115,7 +110,7 @@ class ShallowExtraction(nn.Module):
                  [1, -4, 1],
                  [0, 1, 0]],
                 dtype=torch.float32,
-            ).view(1, 1, 3, 3),
+            ).view(1, 1, 3, 3).repeat(pan_channels, 1, 1, 1),
             persistent=False,
         )
 
@@ -123,7 +118,7 @@ class ShallowExtraction(nn.Module):
         feat_pan = self.pan_conv(pan)
         feat_ms = self.ms_conv(ms)
         # 高频图: 拉普拉斯响应绝对值，强调边缘/细节。
-        pan_hf = torch.abs(F.conv2d(pan, self.laplacian, padding=1))
+        pan_hf = torch.abs(F.conv2d(pan, self.laplacian, padding=1, groups=self.pan_channels))
         pan_hf_feat = self.pan_hf_conv(pan_hf)
         gate = self.pan_hf_gate(torch.cat([feat_pan, pan_hf_feat], dim=1))
         feat_pan = feat_pan + gate * pan_hf_feat
@@ -133,7 +128,7 @@ class ShallowExtraction(nn.Module):
 class ChannelTransformerBlock(nn.Module):
     """通道维 Transformer block: 局部窗口注意力 + MLP 残差。"""
 
-    def __init__(self, dim, num_heads, window_size=8, mlp_ratio=4.0, qkv_bias=True):
+    def __init__(self, dim, num_heads, window_size, mlp_ratio, qkv_bias):
         super().__init__()
         self.norm1 = nn.LayerNorm(dim)
         self.attn = WindowSelfAttention(dim, num_heads, window_size, qkv_bias)
@@ -162,7 +157,7 @@ class ChannelTransformerBlock(nn.Module):
 class WindowSelfAttention(nn.Module):
     """窗口自注意力: 在局部窗口内做 MHSA，并加入相对位置偏置。"""
 
-    def __init__(self, dim, num_heads=4, window_size=8, qkv_bias=True):
+    def __init__(self, dim, num_heads, window_size, qkv_bias):
         super().__init__()
         if dim % num_heads != 0:
             raise ValueError(f"dim({dim}) must be divisible by num_heads({num_heads})")
@@ -207,10 +202,10 @@ class WindowSelfAttention(nn.Module):
 class CrossAttentionDecoder(nn.Module):
     """交叉注意力解码: MS 特征为 Q，PAN 特征为 K/V。"""
 
-    def __init__(self, embed_dim=64, num_heads=4, window_size=8, qkv_bias=True):
+    def __init__(self, embed_dim, num_heads, window_size, qkv_bias):
         super().__init__()
         if num_heads <= 0:
-            num_heads = 1
+            raise ValueError(f"num_heads should > 0, got {num_heads}")
         if embed_dim % num_heads != 0:
             raise ValueError(f"embed_dim({embed_dim}) must be divisible by num_heads({num_heads})")
 
@@ -252,7 +247,7 @@ class CrossAttentionDecoder(nn.Module):
         if pan_shallow_feat.shape[:2] != (b, c):
             raise ValueError("ms_feat and pan_shallow_feat must share batch/channel dimensions")
         if pan_shallow_feat.shape[-2:] != (h, w):
-            pan_shallow_feat = F.interpolate(pan_shallow_feat, size=(h, w), mode="bilinear", align_corners=False)
+            raise ValueError("ms_feat and pan_shallow_feat must share spatial dimensions")
 
         q_windows, meta = _window_partition(ms_feat, self.window_size)
         kv_windows, _ = _window_partition(pan_shallow_feat, self.window_size)
@@ -282,7 +277,7 @@ class CrossAttentionDecoder(nn.Module):
 class Reconstruction(nn.Module):
     """重建头: 若干卷积后回归到多光谱通道数。"""
 
-    def __init__(self, in_dim=64, out_channels=9, num_layers=3, kernel_size=3):
+    def __init__(self, in_dim, out_channels, num_layers, kernel_size):
         super().__init__()
         layers = []
         for _ in range(num_layers - 1):
@@ -298,7 +293,7 @@ class Reconstruction(nn.Module):
 class SpectralSelfAttention(nn.Module):
     """光谱维自注意力: 在 [N, C] token 表示上建模通道关系。"""
 
-    def __init__(self, dim, num_heads=4, qkv_bias=True):
+    def __init__(self, dim, num_heads, qkv_bias):
         super().__init__()
         if dim % num_heads != 0:
             raise ValueError(f"dim({dim}) must be divisible by num_heads({num_heads})")

@@ -5,16 +5,16 @@ import torch
 
 
 def _use_amp(config):
-    return bool(getattr(config, 'use_amp', False)) and str(config.device).startswith('cuda')
+    return bool(config.use_amp) and str(config.device).startswith('cuda')
 
 
 def _sync_if_needed(config):
-    if getattr(config, 'profile_timing', False) and str(config.device).startswith('cuda'):
+    if config.profile_timing and str(config.device).startswith('cuda'):
         torch.cuda.synchronize()
 
 
 def _to_device(tensor, config):
-    return tensor.to(config.device, non_blocking=getattr(config, 'non_blocking', False))
+    return tensor.to(config.device, non_blocking=config.non_blocking)
 
 
 def train_epoch(model, train_loader, criterion, optimizer, config, writer, global_step, scaler=None):
@@ -34,7 +34,7 @@ def train_epoch(model, train_loader, criterion, optimizer, config, writer, globa
         ms = _to_device(lr, config)
         gt = _to_device(hr, config)
 
-        optimizer.zero_grad(set_to_none=getattr(config, 'set_to_none', True))
+        optimizer.zero_grad(set_to_none=config.set_to_none)
         _sync_if_needed(config)
         forward_start = time.perf_counter()
         with torch.amp.autocast('cuda', enabled=amp_enabled):
@@ -48,7 +48,9 @@ def train_epoch(model, train_loader, criterion, optimizer, config, writer, globa
             scaler.scale(loss).backward()
         else:
             loss.backward()
-        clip_norm = getattr(config, 'grad_clip_norm', None)
+        clip_norm = config.grad_clip_norm
+        if clip_norm is not None and clip_norm < 0:
+            raise ValueError(f"grad_clip_norm should >= 0 or None, got {clip_norm}")
         if clip_norm is not None and clip_norm > 0:
             if amp_enabled and scaler is not None:
                 scaler.unscale_(optimizer)

@@ -1,6 +1,6 @@
 # 使用Wald协议生成的LR/PAN输入训练全色锐化模型。
-import os
 import time
+from pathlib import Path
 
 import torch
 import torch.optim as optim
@@ -9,6 +9,7 @@ from torch.utils.tensorboard import SummaryWriter  # type: ignore
 from config import Config
 from dataset import get_train_loaders
 from loss import SpectralFocusedLoss
+from myfunction.common_functions import define_path
 from model import PansharpeningNet
 from train_epoch import _use_amp, log_epoch, train_epoch, validate_epoch
 
@@ -21,7 +22,7 @@ def save_checkpoint(state, filename):
 
 def setup_logger(config):
     """初始化TensorBoard日志记录器"""
-    os.makedirs(config.log_dir, exist_ok=True)
+    define_path(config.log_dir)
     writer = SummaryWriter(log_dir=config.log_dir)
     writer.add_text('Config', str(vars(config)), 0)
     return writer
@@ -29,6 +30,13 @@ def setup_logger(config):
 
 def setup_model(config):
     """创建模型、损失函数、优化器和学习率调度器"""
+    if config.warmup_epochs < 0:
+        raise ValueError(f"warmup_epochs should >= 0, got {config.warmup_epochs}")
+    if config.num_epochs <= config.warmup_epochs:
+        raise ValueError(
+            f"num_epochs({config.num_epochs}) should be greater than warmup_epochs({config.warmup_epochs})"
+        )
+
     model = PansharpeningNet(config).to(config.device)
     criterion = SpectralFocusedLoss(
         l1_weight=config.l1_weight,
@@ -36,13 +44,13 @@ def setup_model(config):
         spatial_weight=config.spatial_weight,
         correlation_weight=config.correlation_weight,
         ssim_weight=config.ssim_weight,
-        edge_weight=getattr(config, 'edge_weight', 0),
+        edge_weight=config.edge_weight,
         supervised_flag=True,
     ).to(config.device)
     optimizer = optim.Adam(
         model.parameters(),
         lr=config.learning_rate,
-        weight_decay=getattr(config, 'weight_decay', 0.0),
+        weight_decay=config.weight_decay,
     )
 
     warmup_scheduler = optim.lr_scheduler.LinearLR(
@@ -91,7 +99,7 @@ def apply_training_stage(model, criterion, config, stage_name):
             ssim_weight=config.stage2_ssim_weight,
             edge_weight=config.stage2_edge_weight,
         )
-        if getattr(config, 'stage2_freeze_backbone', True):
+        if config.stage2_freeze_backbone:
             _set_requires_grad(model, False)
             _set_requires_grad(model.cross_decoders, True)
             _set_requires_grad(model.reconstruction, True)
@@ -105,42 +113,49 @@ def apply_training_stage(model, criterion, config, stage_name):
 
 def train(config):
     """主训练流程"""
+    if config.save_interval is not None and config.save_interval <= 0:
+        raise ValueError(f"save_interval should > 0 or None, got {config.save_interval}")
     if str(config.device).startswith('cuda'):
-        torch.backends.cudnn.benchmark = getattr(config, 'cudnn_benchmark', True)
+        torch.backends.cudnn.benchmark = config.cudnn_benchmark
     writer = setup_logger(config)
     train_loader, val_loader = get_train_loaders(config)
     model, criterion, optimizer, scheduler = setup_model(config)
     scaler = torch.amp.GradScaler('cuda', enabled=_use_amp(config))
-    os.makedirs(config.save_dir, exist_ok=True)
+    define_path(config.save_dir)
 
-    if config.start_model is True and os.path.isfile(config.start_ckp):
-        checkpoint = torch.load(config.start_ckp, map_location=config.device)
+    start_ckp = Path(config.start_ckp)
+    if config.start_model is True:
+        if not start_ckp.is_file():
+            raise FileNotFoundError(f"start_ckp not found: {start_ckp}")
+        checkpoint = torch.load(start_ckp, map_location=config.device)
         model.load_state_dict(checkpoint['model_state_dict'])
-        print(f"Initial model with {config.start_ckp}")
+        print(f"Initial model with {start_ckp}")
 
     best_val_loss = float('inf')
     start_epoch = 0
 
-    if config.resume and os.path.isfile(config.resume_ckp):
-        print(f"Resuming from checkpoint {config.resume_ckp}")
-        checkpoint = torch.load(config.resume_ckp, map_location=config.device)
+    if config.resume:
+        resume_ckp = Path(config.resume_ckp)
+        if not resume_ckp.is_file():
+            raise FileNotFoundError(f"resume_ckp not found: {resume_ckp}")
+        print(f"Resuming from checkpoint {resume_ckp}")
+        checkpoint = torch.load(resume_ckp, map_location=config.device)
         model.load_state_dict(checkpoint['model_state_dict'])
         optimizer.load_state_dict(checkpoint['optimizer_state_dict'])
         scheduler.load_state_dict(checkpoint['scheduler_state_dict'])
-        if 'scaler_state_dict' in checkpoint:
-            scaler.load_state_dict(checkpoint['scaler_state_dict'])
+        scaler.load_state_dict(checkpoint['scaler_state_dict'])
         start_epoch = checkpoint['epoch'] + 1
-        best_val_loss = checkpoint.get('best_val_loss', float('inf'))
+        best_val_loss = checkpoint['best_val_loss']
         print(f"Resumed from epoch {start_epoch}, best val loss: {best_val_loss:.4f}")
 
     global_step = 0
     current_stage = None
     for epoch in range(start_epoch, config.num_epochs):
         start_time = time.time()
-        if getattr(config, 'use_two_stage', True):
+        if config.use_two_stage:
             stage_name = 'spatial_pretrain' if epoch < config.stage1_epochs else 'spectral_finetune'
         else:
-            stage_name = getattr(config, 'train_stage', 'spatial_pretrain')
+            stage_name = config.train_stage
 
         if stage_name != current_stage:
             apply_training_stage(model, criterion, config, stage_name)
@@ -153,7 +168,9 @@ def train(config):
         )
         train_elapsed = time.perf_counter() - train_start
 
-        val_interval = max(1, int(getattr(config, 'val_interval', 1)))
+        val_interval = int(config.val_interval)
+        if val_interval <= 0:
+            raise ValueError(f"val_interval should > 0, got {config.val_interval}")
         run_val = ((epoch + 1) % val_interval == 0) or (epoch == start_epoch) or (epoch + 1 == config.num_epochs)
         val_elapsed = 0.0
         val_loss = val_l1 = val_sam = None
@@ -177,7 +194,7 @@ def train(config):
             f"{val_text}"
             f"Time: {elapsed:.2f}s"
         )
-        if getattr(config, 'profile_timing', False):
+        if config.profile_timing:
             print(
                 "Timing "
                 f"train={train_elapsed:.2f}s "
@@ -189,10 +206,10 @@ def train(config):
             )
 
         checkpoint_val_loss = val_loss if run_val else best_val_loss
-        latest_interval = getattr(config, 'latest_interval', 1)
-        if latest_interval is not None and (
-            (epoch + 1) % int(latest_interval) == 0 or epoch == start_epoch or epoch + 1 == config.num_epochs
-        ):
+        latest_interval = int(config.latest_interval)
+        if latest_interval <= 0:
+            raise ValueError(f"latest_interval should > 0, got {config.latest_interval}")
+        if (epoch + 1) % latest_interval == 0 or epoch == start_epoch or epoch + 1 == config.num_epochs:
             latest_checkpoint = {
                 'epoch': epoch,
                 'model_state_dict': model.state_dict(),
@@ -203,7 +220,7 @@ def train(config):
                 'val_loss': checkpoint_val_loss,
                 'best_val_loss': best_val_loss,
             }
-            save_checkpoint(latest_checkpoint, os.path.join(config.save_dir, 'latest.pth'))
+            save_checkpoint(latest_checkpoint, Path(config.save_dir) / 'latest.pth')
 
         if run_val and val_loss < best_val_loss:
             best_val_loss = val_loss
@@ -217,7 +234,7 @@ def train(config):
                 'val_loss': val_loss,
                 'best_val_loss': best_val_loss,
             }
-            save_checkpoint(best_checkpoint, os.path.join(config.save_dir, 'best.pth'))
+            save_checkpoint(best_checkpoint, Path(config.save_dir) / 'best.pth')
             print(f"New best model saved with val loss {val_loss:.4f}")
 
         if config.save_interval is not None and (epoch + 1) % config.save_interval == 0:
@@ -231,7 +248,7 @@ def train(config):
                 'val_loss': checkpoint_val_loss,
                 'best_val_loss': best_val_loss,
             }
-            save_checkpoint(epoch_checkpoint, os.path.join(config.save_dir, f'epoch_{epoch + 1}.pth'))
+            save_checkpoint(epoch_checkpoint, Path(config.save_dir) / f'epoch_{epoch + 1}.pth')
 
             lr = optimizer.param_groups[0]['lr']
             if run_val:

@@ -3,7 +3,9 @@
 
 """
 
-from myfunction.common_functions import list_files,find_latest_file
+from pathlib import Path
+
+from myfunction.common_functions import list_files, find_latest_file
 from myfunction.model_functions import _load_image
 from functools import partial
 
@@ -11,15 +13,15 @@ class Config(dict):
     """训练配置参数
     wald，比例2，1：9划分训练、测试
     """
-    root_path=r'/home/vivian-he/projects/fusion/'
-    # root_path=r'D:\project\python\fusion'
+    root_path = Path('/home/vivian-he/projects/fusion')
+    # root_path = Path(r'D:\project\python\fusion')
 
     # 保存与日志
     # experiment_name = "stage pansharpening_v1"
     # experiment_name = "stage pansharpening_v2"  # 模型名
-    log_dir = root_path+"tensor_data/model2-train5"  # tensorboard 路径
+    log_dir = root_path / "tensor_data/model2-train5"  # tensorboard 路径
     save_interval = 20  # 每隔多少epoch保存一次
-    save_dir = root_path+"checkpoints/model2-train5"  # 保存点路径
+    save_dir = root_path / "checkpoints/model2-train5"  # 保存点路径
 
     resume = False  # 是否从指定检查点恢复
     latest_interval = 5
@@ -27,7 +29,7 @@ class Config(dict):
 
     # 初始化使用的模型
     start_model=False
-    start_ckp = root_path+"checkpoints/model2-train2/best.pth"
+    start_ckp = root_path / "checkpoints/model2-train2/best.pth"
 
     # 训练参数（丹炉）
     stage1_epochs = 1200
@@ -51,6 +53,13 @@ class Config(dict):
     stage1_correlation_weight = 0.08
     stage1_ssim_weight = 0.0
     stage1_edge_weight = 0.15
+
+    l1_weight = stage1_l1_weight
+    sam_weight = stage1_sam_weight
+    spatial_weight = stage1_spatial_weight
+    correlation_weight = stage1_correlation_weight
+    ssim_weight = stage1_ssim_weight
+    edge_weight = stage1_edge_weight
 
     stage2_l1_weight = 0.45
     stage2_sam_weight = 0.20
@@ -82,8 +91,8 @@ class Config(dict):
     pan_channels = 1  # 全色波段数
     ms_channels=9  # 多通道波段数
     # 路径
-    train_hr_dir = root_path+"data/cutdata/train"  # hr训练集
-    val_hr_dir = root_path+"data/cutdata/val"  # hr测试集
+    train_hr_dir = root_path / "data/cutdata/train"  # hr训练集
+    val_hr_dir = root_path / "data/cutdata/val"  # hr测试集
     # io函数
     list_func=staticmethod(partial(list_files,include_ext='.mat',recursive=True))  # 读列表函数
     # 旧随机抽通道配置，取消注释可回退：
@@ -93,11 +102,11 @@ class Config(dict):
     #                                channel_sample_mode=channel_sample_mode,
     #                                channel_seed=channel_seed))
     channel_sample_mode = 'known_filter_bank'
-    train_hr_dir = root_path+"data/cutdata_9ch/train"
-    val_hr_dir = root_path+"data/cutdata_9ch/val"
+    train_hr_dir = root_path / "data/cutdata_9ch/train"
+    val_hr_dir = root_path / "data/cutdata_9ch/val"
     # train_hr_dir = root_path+"data/cutdata/train"
     # val_hr_dir = root_path+"data/cutdata/val"
-    filter_bank_dir = root_path+"data/filter_banks"
+    filter_bank_dir = root_path / "data/filter_banks"
     read_func=staticmethod(partial(_load_image, need_channel=ms_channels,
                                    channel_sample_mode=channel_sample_mode,
                                    filter_bank_dir=filter_bank_dir))  # 读文件函数
@@ -138,11 +147,12 @@ class Config(dict):
     trans_window_size = 16 # transformer window size
     trans_window_ratio=wald_scale  # 分层窗口比例，与 wald_scale 保持一致
     # 融合
-    cross_num_heads=0
+    cross_num_heads=trans_num_heads
     cross_num_layers=2  # CrossAttentionDecoder 作用在 MS 后 n 层
     cross_window_size=trans_window_size
     # 重建
     recon_layers_num=4
+    recon_kernel_size=3
     residual_alpha_init = 0.2
 
     # depths = [2, 2, 2]  # unused

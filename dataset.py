@@ -9,19 +9,20 @@ from typing import Any, Callable, Dict, List, Optional, Tuple
 class _PansharpeningDataset(Dataset):
     """全色锐化数据集，支持Wald协议"""
 
-    def __init__(self, data_list: List[Any], 
-                 read_func: Callable[..., Any], scale: int = 4, 
-                 data_channel: int = 9, 
-                 transform: Optional[Callable[[np.ndarray, np.ndarray, np.ndarray], Tuple[np.ndarray, np.ndarray, np.ndarray]]] = None,
-                 training: bool = True, 
-                 use_wald: bool = True, 
-                 wald_method: str = 'bicubic', 
-                 pan_method: Optional[Callable[[np.ndarray], np.ndarray]] = None,
-                 norm_mode: str = 'shared_minmax',
-                 norm_scale: float = 1.0,
-                 noise_std_lr: float = 0.0,
-                 noise_std_pan: float = 0.0,
-                 noise_train_only: bool = True) -> None:
+    def __init__(self, data_list: List[Any],
+                 read_func: Callable[..., Any],
+                 scale: int,
+                 data_channel: int,
+                 transform: Optional[Callable[[np.ndarray, np.ndarray, np.ndarray], Tuple[np.ndarray, np.ndarray, np.ndarray]]],
+                 training: bool,
+                 use_wald: bool,
+                 wald_method: str,
+                 pan_method: Optional[Callable[[np.ndarray], np.ndarray]],
+                 norm_mode: str,
+                 norm_scale: float,
+                 noise_std_lr: float,
+                 noise_std_pan: float,
+                 noise_train_only: bool) -> None:
         """
         data_list与read_func对应，hr、lr、pan，usewald时只需要hr
         Args:
@@ -47,8 +48,12 @@ class _PansharpeningDataset(Dataset):
         self.read_func = read_func
         self.norm_mode = norm_mode
         self.norm_scale = norm_scale
-        self.noise_std_lr = max(0.0, noise_std_lr)
-        self.noise_std_pan = max(0.0, noise_std_pan)
+        if noise_std_lr < 0:
+            raise ValueError(f'noise_std_lr should >= 0, got {noise_std_lr}')
+        if noise_std_pan < 0:
+            raise ValueError(f'noise_std_pan should >= 0, got {noise_std_pan}')
+        self.noise_std_lr = noise_std_lr
+        self.noise_std_pan = noise_std_pan
         self.noise_train_only = noise_train_only
 
     def __len__(self):
@@ -186,8 +191,8 @@ def _make_loader_kwargs(
         "drop_last": drop_last,
     }
     if num_workers > 0:
-        kwargs["persistent_workers"] = getattr(config, "persistent_workers", False)
-        kwargs["prefetch_factor"] = getattr(config, "prefetch_factor", 2)
+        kwargs["persistent_workers"] = config.persistent_workers
+        kwargs["prefetch_factor"] = config.prefetch_factor
     return kwargs
 
 
@@ -208,20 +213,20 @@ def get_train_loaders(config):
                                           scale=config.wald_scale, data_channel=config.ms_channels,
                                           transform=config.transform, training=True, use_wald=config.use_wald,
                                           wald_method=config.wald_method, pan_method=config.pan_method,
-                                          norm_mode=getattr(config, 'norm_mode', 'shared_minmax'),
-                                          norm_scale=getattr(config, 'norm_scale', 1.0),
-                                          noise_std_lr=getattr(config, 'noise_std_lr', 0.0),
-                                          noise_std_pan=getattr(config, 'noise_std_pan', 0.0),
-                                          noise_train_only=getattr(config, 'noise_train_only', True))
+                                          norm_mode=config.norm_mode,
+                                          norm_scale=config.norm_scale,
+                                          noise_std_lr=config.noise_std_lr,
+                                          noise_std_pan=config.noise_std_pan,
+                                          noise_train_only=config.noise_train_only)
     val_dataset = _PansharpeningDataset(data_list=val_data_list, read_func=config.read_func, scale=config.wald_scale,
                                         data_channel=config.ms_channels, transform=config.transform, training=False,
                                         use_wald=config.use_wald, wald_method=config.wald_method,
                                         pan_method=config.pan_method,
-                                        norm_mode=getattr(config, 'norm_mode', 'shared_minmax'),
-                                        norm_scale=getattr(config, 'norm_scale', 1.0),
-                                        noise_std_lr=getattr(config, 'noise_std_lr', 0.0),
-                                        noise_std_pan=getattr(config, 'noise_std_pan', 0.0),
-                                        noise_train_only=getattr(config, 'noise_train_only', True))
+                                        norm_mode=config.norm_mode,
+                                        norm_scale=config.norm_scale,
+                                        noise_std_lr=config.noise_std_lr,
+                                        noise_std_pan=config.noise_std_pan,
+                                        noise_train_only=config.noise_train_only)
 
     train_loader = DataLoader(
         train_dataset,
@@ -229,7 +234,7 @@ def get_train_loaders(config):
             batch_size=config.train_batch_size,
             shuffle=True,
             num_workers=config.num_workers,
-            pin_memory=getattr(config, "pin_memory", True),
+            pin_memory=config.pin_memory,
             drop_last=True,
             config=config,
         ),
@@ -240,7 +245,7 @@ def get_train_loaders(config):
             batch_size=config.val_batch_size,
             shuffle=False,
             num_workers=config.num_workers,
-            pin_memory=getattr(config, "pin_memory", True),
+            pin_memory=config.pin_memory,
             drop_last=False,
             config=config,
         ),
@@ -257,11 +262,11 @@ def get_test_loaders(config):
                                          data_channel=config.ms_channels, transform=config.transform, training=False,
                                          use_wald=config.test_use_wald, wald_method=config.wald_method,
                                          pan_method=config.pan_method,
-                                         norm_mode=getattr(config, 'norm_mode', 'shared_minmax'),
-                                         norm_scale=getattr(config, 'norm_scale', 1.0),
-                                         noise_std_lr=getattr(config, 'noise_std_lr', 0.0),
-                                         noise_std_pan=getattr(config, 'noise_std_pan', 0.0),
-                                         noise_train_only=getattr(config, 'noise_train_only', True))
+                                         norm_mode=config.norm_mode,
+                                         norm_scale=config.norm_scale,
+                                         noise_std_lr=config.noise_std_lr,
+                                         noise_std_pan=config.noise_std_pan,
+                                         noise_train_only=config.noise_train_only)
 
     test_loader = DataLoader(
         test_dataset,
@@ -269,7 +274,7 @@ def get_test_loaders(config):
             batch_size=config.test_batch_size,
             shuffle=True,
             num_workers=config.test_num_workers,
-            pin_memory=getattr(config, "test_pin_memory", False),
+            pin_memory=config.test_pin_memory,
             drop_last=True,
             config=config,
         ),
