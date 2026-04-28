@@ -1,3 +1,4 @@
+# 遍历已保存的检查点，在验证集上计算损失并可视化结果。
 "用于遍历过程checkpoint文件，计算验证集损失并可视化"
 import torch
 import numpy as np

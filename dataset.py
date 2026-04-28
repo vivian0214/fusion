@@ -1,3 +1,4 @@
+# 构建Wald全色锐化训练使用的数据集和DataLoader。
 import numpy as np
 import torch
 from torch.utils.data import Dataset,DataLoader

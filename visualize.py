@@ -1,3 +1,4 @@
+# 在测试样本上运行模型推理，并保存可视化对比结果。
 import torch
 import numpy as np
 import matplotlib.pyplot as plt

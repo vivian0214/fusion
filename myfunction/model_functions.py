@@ -1,3 +1,4 @@
+# 提供模型侧数据读取、通道选择和滤光片曲线工具函数。
 import numpy as np
 import scipy
 import cv2

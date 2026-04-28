@@ -1,3 +1,4 @@
+# 配置可视化与推理运行所需的路径和模型参数。
 from pathlib import Path
 from functools import partial
 from typing import Union

@@ -1,3 +1,4 @@
+# 定义全色锐化模型的顶层网络结构。
 import torch.nn as nn
 import torch.nn.functional as F
 import torch

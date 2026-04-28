@@ -1,3 +1,4 @@
+# 将原始光谱数据裁切为训练图像块，并生成预览PNG。
 r"""
 Cut raw source cubes into dataloader-ready MAT patches and mean-gray PNGs.
 

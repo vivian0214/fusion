@@ -1,3 +1,4 @@
+# 提供通用文件操作、ENVI/MAT读取、数据切分等工具函数。
 import numpy as np
 from pathlib import Path
 import warnings

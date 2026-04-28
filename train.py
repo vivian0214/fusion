@@ -1,4 +1,4 @@
-# train.py
+# 使用Wald协议生成的LR/PAN输入训练全色锐化模型。
 import torch
 # print(torch.cuda.is_available())
 import torch.optim as optim

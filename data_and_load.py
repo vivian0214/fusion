@@ -1,3 +1,4 @@
+# 提供早期图像读取和Wald退化处理辅助函数。
 from skimage import exposure
 import scipy.ndimage
 

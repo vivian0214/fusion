@@ -1,3 +1,4 @@
+# 检查原始数据是否适合训练，并保存通道均值灰度预览图。
 r"""
 Raw data suitability checks for the pansharpening model.
 

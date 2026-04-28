@@ -1,3 +1,4 @@
+# 定义全色锐化模型中可复用的神经网络模块。
 import torch
 from torch import nn as nn
 from torch.nn import functional as F

@@ -1,3 +1,4 @@
+# 将裁切后的高光谱样本预计算为固定9通道MAT文件。
 import argparse
 import json
 from pathlib import Path
