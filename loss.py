@@ -16,6 +16,7 @@ import torch
 import torch.nn as nn
 import torch.nn.functional as F
 from skimage.metrics import structural_similarity as ssim
+from torch import Tensor
 
 class SpectralFocusedLoss(nn.Module):
     """
@@ -74,7 +75,7 @@ class SpectralFocusedLoss(nn.Module):
         print(f"  ssim权重: {ssim_weight}")
         print(f"  edge权重: {edge_weight}")
 
-    def forward(self, pred, target=None, pan=None):
+    def forward(self, pred, target :Tensor, pan=None):
         """
         计算总损失
 
@@ -210,12 +211,12 @@ class SpectralFocusedLoss(nn.Module):
         强制预测图像的梯度与全色图像梯度一致
         """
         # 计算预测图像的平均梯度（跨所有波段）
-        pred_grad_x = F.conv2d(pred.mean(dim=1, keepdim=True), self.sobel_x, padding=1)
-        pred_grad_y = F.conv2d(pred.mean(dim=1, keepdim=True), self.sobel_y, padding=1)
+        pred_grad_x = F.conv2d(pred.mean(dim=1, keepdim=True), self.sobel_x, padding=1) # type: ignore
+        pred_grad_y = F.conv2d(pred.mean(dim=1, keepdim=True), self.sobel_y, padding=1) # type: ignore
 
         # 计算全色图像的梯度
-        pan_grad_x = F.conv2d(pan, self.sobel_x, padding=1)
-        pan_grad_y = F.conv2d(pan, self.sobel_y, padding=1)
+        pan_grad_x = F.conv2d(pan, self.sobel_x, padding=1) # type: ignore
+        pan_grad_y = F.conv2d(pan, self.sobel_y, padding=1) # type: ignore
 
         # 计算梯度幅度
         pred_grad_mag = torch.sqrt(pred_grad_x ** 2 + pred_grad_y ** 2 + 1e-8)
@@ -234,10 +235,10 @@ class SpectralFocusedLoss(nn.Module):
         pred_gray = pred.mean(dim=1, keepdim=True)
         target_gray = target.mean(dim=1, keepdim=True)
 
-        pred_grad_x = F.conv2d(pred_gray, self.sobel_x, padding=1)
-        pred_grad_y = F.conv2d(pred_gray, self.sobel_y, padding=1)
-        target_grad_x = F.conv2d(target_gray, self.sobel_x, padding=1)
-        target_grad_y = F.conv2d(target_gray, self.sobel_y, padding=1)
+        pred_grad_x = F.conv2d(pred_gray, self.sobel_x, padding=1) # type: ignore
+        pred_grad_y = F.conv2d(pred_gray, self.sobel_y, padding=1) # type: ignore
+        target_grad_x = F.conv2d(target_gray, self.sobel_x, padding=1) # type: ignore
+        target_grad_y = F.conv2d(target_gray, self.sobel_y, padding=1) # type: ignore
 
         pred_grad_mag = torch.sqrt(pred_grad_x ** 2 + pred_grad_y ** 2 + 1e-8)
         target_grad_mag = torch.sqrt(target_grad_x ** 2 + target_grad_y ** 2 + 1e-8)
@@ -332,7 +333,7 @@ class SpectralFocusedLoss(nn.Module):
                                 data_range=1.0,
                                 channel_axis=2,
                                 win_size=7)
-                ssim_loss += 1.0 - ssim_val  # 转换为损失（越低越好）
+                ssim_loss += 1.0 - ssim_val  # 转换为损失（越低越好） # type: ignore
 
         return torch.tensor(ssim_loss / batch_size, device=pred.device)
 

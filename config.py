@@ -43,13 +43,6 @@ class Config(dict):
     use_two_stage = False
     train_stage = 'spatial_pretrain'
 
-    # 损失函数权重（炼丹）
-    l1_weight = 0.55
-    sam_weight = 0.20
-    spatial_weight = 0.15
-    correlation_weight = 0.08
-    ssim_weight = 0
-    edge_weight = 0.15
 
     # 两阶段损失权重
     stage1_l1_weight = 0.55
