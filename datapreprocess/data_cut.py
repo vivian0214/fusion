@@ -10,7 +10,7 @@ Each MAT file stores ``imgMS`` as [H, W, C], matching _load_image() in
 myfunction/model_functions.py. dc.tif and LiDAR are intentionally excluded.
 
 Run:
-    D:\Anaconda3\envs\torch312\python.exe data_cut.py
+    D:\Anaconda3\envs\torch312\python.exe datapreprocess/data_cut.py
 """
 
 from __future__ import annotations
@@ -19,6 +19,7 @@ import argparse
 import csv
 import json
 import random
+import sys
 from dataclasses import asdict, dataclass
 from pathlib import Path
 from typing import Any, Dict, List, Optional, Sequence, Tuple
@@ -27,10 +28,14 @@ import numpy as np
 import scipy.io as scio
 from PIL import Image
 
+PROJECT_ROOT = Path(__file__).resolve().parents[1]
+if str(PROJECT_ROOT) not in sys.path:
+    sys.path.insert(0, str(PROJECT_ROOT))
+
 from myfunction.common_functions import read_mat2dict, read_spectral_hdr_nondat
 
 
-ROOT = Path(__file__).resolve().parent
+ROOT = PROJECT_ROOT
 DEFAULT_SRC_DIR = ROOT / "data" / "srcdata"
 DEFAULT_OUT_ROOT = ROOT / "data" / "cutdata"
 DEFAULT_VIS_ROOT = ROOT / "data" / "cutdata_vis"

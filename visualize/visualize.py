@@ -2,8 +2,18 @@
 import torch
 import numpy as np
 import matplotlib.pyplot as plt
+import sys
+from pathlib import Path
 from matplotlib.lines import Line2D
 # from torch.utils.data import DataLoader
+
+PROJECT_ROOT = Path(__file__).resolve().parents[1]
+SCRIPT_DIR = Path(__file__).resolve().parent
+if str(PROJECT_ROOT) not in sys.path:
+    sys.path.insert(0, str(PROJECT_ROOT))
+if str(SCRIPT_DIR) not in sys.path:
+    sys.path.insert(0, str(SCRIPT_DIR))
+
 from test_config import TestConfig
 from dataset import get_test_loaders
 from model import PansharpeningNet

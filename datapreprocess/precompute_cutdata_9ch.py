@@ -1,10 +1,15 @@
 # 将裁切后的高光谱样本预计算为固定9通道MAT文件。
 import argparse
 import json
+import sys
 from pathlib import Path
 
 import numpy as np
 import scipy.io as scio
+
+PROJECT_ROOT = Path(__file__).resolve().parents[1]
+if str(PROJECT_ROOT) not in sys.path:
+    sys.path.insert(0, str(PROJECT_ROOT))
 
 from myfunction.model_functions import _load_image
 
@@ -129,9 +134,9 @@ def precompute_cutdata_9ch(
 
 def parse_args():
     parser = argparse.ArgumentParser(description="Precompute cutdata into fixed 9-channel imgMS mat files.")
-    parser.add_argument("--src-root", type=Path, default=Path("data/cutdata"))
-    parser.add_argument("--dst-root", type=Path, default=Path("data/cutdata_9ch"))
-    parser.add_argument("--filter-bank-dir", type=Path, default=Path("data/filter_banks"))
+    parser.add_argument("--src-root", type=Path, default=PROJECT_ROOT / "data" / "cutdata")
+    parser.add_argument("--dst-root", type=Path, default=PROJECT_ROOT / "data" / "cutdata_9ch")
+    parser.add_argument("--filter-bank-dir", type=Path, default=PROJECT_ROOT / "data" / "filter_banks")
     parser.add_argument("--need-channel", type=int, default=9)
     parser.add_argument("--overwrite", action="store_true")
     parser.add_argument("--dry-run", action="store_true")

@@ -2,12 +2,18 @@
 "用于遍历过程checkpoint文件，计算验证集损失并可视化"
 import torch
 import numpy as np
+import sys
+from pathlib import Path
+
+PROJECT_ROOT = Path(__file__).resolve().parents[1]
+if str(PROJECT_ROOT) not in sys.path:
+    sys.path.insert(0, str(PROJECT_ROOT))
+
 from config import Config
 from dataset import get_train_loaders
 from model import PansharpeningNet
 from myfunction.common_functions import define_path
 import re
-from pathlib import Path
 from loss import SpectralFocusedLoss
 import matplotlib.pyplot as plt
 

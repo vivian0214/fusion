@@ -5,12 +5,13 @@ Raw data suitability checks for the pansharpening model.
 This script only inspects source data under data/srcdata. It does not cut data
 into patches and does not connect the raw files to the training pipeline.
 Run with:
-    D:\Anaconda3\envs\torch312\python.exe data_check.py
+    D:\Anaconda3\envs\torch312\python.exe datapreprocess/data_check.py
 """
 
 from __future__ import annotations
 
 import json
+import sys
 from pathlib import Path
 from typing import Any, Dict, Iterable, List, Optional, Tuple
 
@@ -18,10 +19,14 @@ import cv2
 import numpy as np
 from PIL import Image
 
+PROJECT_ROOT = Path(__file__).resolve().parents[1]
+if str(PROJECT_ROOT) not in sys.path:
+    sys.path.insert(0, str(PROJECT_ROOT))
+
 from myfunction.common_functions import read_mat2dict, read_spectral_hdr_nondat
 
 
-ROOT = Path(__file__).resolve().parent
+ROOT = PROJECT_ROOT
 SRC_DIR = ROOT / "data" / "srcdata"
 OUT_DIR = ROOT / "results" / "data_check"
 SUMMARY_PATH = OUT_DIR / "data_check_summary.json"

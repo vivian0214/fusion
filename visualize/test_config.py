@@ -1,7 +1,12 @@
 # 配置可视化与推理运行所需的路径和模型参数。
 from pathlib import Path
+import sys
 from functools import partial
 from typing import Union
+
+PROJECT_ROOT = Path(__file__).resolve().parents[1]
+if str(PROJECT_ROOT) not in sys.path:
+    sys.path.insert(0, str(PROJECT_ROOT))
 
 from myfunction.model_functions import _load_image
 from myfunction.common_functions import list_files
@@ -11,7 +16,7 @@ class TestConfig(dict):
     """Visualization/inference-only config, decoupled from training config.py."""
 
     # root_path=r'/home/vivian-he/projects/fusion/'
-    root_path=Path(r'D:\project\python\fusion\\')
+    root_path=PROJECT_ROOT
     model_path=root_path / "checkpoints/model2-train5/best.pth"
 
     # runtime

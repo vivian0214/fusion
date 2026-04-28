@@ -4,13 +4,19 @@
 """
 
 # chikusei
-from myfunction.common_functions import read_spectral_hdr_nondat,myrandom_iter,crop_blocks,save_variables,list_files,copy_file
 import numpy as np
+import sys
 from pathlib import Path
 import matplotlib.pyplot as plt
 
+PROJECT_ROOT = Path(__file__).resolve().parents[1]
+if str(PROJECT_ROOT) not in sys.path:
+    sys.path.insert(0, str(PROJECT_ROOT))
+
+from myfunction.common_functions import read_spectral_hdr_nondat,myrandom_iter,crop_blocks,save_variables,list_files,copy_file
+
 def cut_chikusei():
-    save_name=r'data\more\chikusei\chikusei'
+    save_name=str(PROJECT_ROOT / 'data' / 'more' / 'chikusei' / 'chikusei')
     hdr = r'D:\project\python\fusion-data-new\Hyperspec_Chikusei_ENVI\Chikusei_ENVI\HyperspecVNIR_Chikusei_20140729.hdr'
     dat = r'D:\project\python\fusion-data-new\Hyperspec_Chikusei_ENVI\Chikusei_ENVI\HyperspecVNIR_Chikusei_20140729.bsq'
     chikusei_data = read_spectral_hdr_nondat(hdr, dat)
@@ -31,7 +37,7 @@ def cut_chikusei():
             num=num+1
 
 def test_chiku():
-    path=r'D:\project\python\fusion\data\test\chikusei114.npz'
+    path=PROJECT_ROOT / 'data' / 'test' / 'chikusei114.npz'
     data=np.load(path)
     hr=data['hr']
     print(hr.shape)
@@ -40,10 +46,10 @@ def test_chiku():
 
 def make_data_721():
     import random
-    datapath=r'D:\project\python\fusion\data\more'
-    test_path=r'D:\project\python\fusion\data\test'
-    train_path=r'D:\project\python\fusion\data\train'
-    val_path=r'D:\project\python\fusion\data\val'
+    datapath=PROJECT_ROOT / 'data' / 'more'
+    test_path=PROJECT_ROOT / 'data' / 'test'
+    train_path=PROJECT_ROOT / 'data' / 'train'
+    val_path=PROJECT_ROOT / 'data' / 'val'
     data_list=list_files(datapath,exclude_ext='dir',recursive=True)
 
     random.shuffle(data_list)
@@ -121,7 +127,7 @@ def draw_wald(data_list,save_dir, bands=None, block=True):
     return viewers
 
 if __name__=='__main__':
-    data_list=[r'D:\project\python\fusion\data\test\14split_04.mat']
+    data_list=[PROJECT_ROOT / 'data' / 'test' / '14split_04.mat']
             #    r'D:\project\python\fusion\data\test\1split_07.mat',
             #    r'D:\project\python\fusion\data\test\2split_06.mat',
             #    r'D:\project\python\fusion\data\test\3split_05.mat',
@@ -133,5 +139,5 @@ if __name__=='__main__':
             #    r'D:\project\python\fusion\data\test\13split_02.mat',
             #    r'D:\project\python\fusion\data\test\14split_04.mat'
             # r'D:\project\python\fusion\data\test\chikusei10.npz'
-    save_dir=r'results\preprocess\\'
+    save_dir=PROJECT_ROOT / 'results' / 'preprocess'
     draw_wald(data_list,save_dir)
