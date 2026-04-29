@@ -122,8 +122,9 @@ def train(config):
     scaler = torch.amp.GradScaler('cuda', enabled=_use_amp(config))
     define_path(config.save_dir)
 
-    start_ckp = Path(config.start_ckp)
+    
     if config.start_model is True:
+        start_ckp = Path(config.start_ckp)
         if not start_ckp.is_file():
             raise FileNotFoundError(f"start_ckp not found: {start_ckp}")
         checkpoint = torch.load(start_ckp, map_location=config.device)
