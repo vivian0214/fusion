@@ -103,7 +103,6 @@ def apply_training_stage(model, criterion, config, stage_name):
             _set_requires_grad(model, False)
             _set_requires_grad(model.cross_decoders, True)
             _set_requires_grad(model.reconstruction, True)
-            model.residual_alpha.requires_grad = True
         else:
             _set_requires_grad(model, True)
         return

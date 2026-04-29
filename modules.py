@@ -1,320 +1,340 @@
-# 定义全色锐化模型中可复用的神经网络模块。
+# 定义 PanFormer 风格模型中可复用的神经网络模块。
 import torch
-from torch import nn as nn
-from torch.nn import functional as F
-from typing import Optional
+from einops import rearrange
+from torch import einsum, nn
 
 
-def _build_relative_position_index(window_size: int) -> torch.Tensor:
-    """构建窗口内 token 两两相对位置的索引表，形状为 (ws*ws, ws*ws)。"""
-    coords_h = torch.arange(window_size)
-    coords_w = torch.arange(window_size)
-    try:
-        coords = torch.stack(torch.meshgrid(coords_h, coords_w, indexing="ij"))
-    except TypeError:
-        coords = torch.stack(torch.meshgrid(coords_h, coords_w))
-    coords_flatten = torch.flatten(coords, 1)
-    relative_coords = coords_flatten[:, :, None] - coords_flatten[:, None, :]
-    relative_coords = relative_coords.permute(1, 2, 0).contiguous()
-    relative_coords[:, :, 0] += window_size - 1
-    relative_coords[:, :, 1] += window_size - 1
-    relative_coords[:, :, 0] *= 2 * window_size - 1
-    return relative_coords.sum(-1)
+def conv3x3(in_channels, out_channels, stride=1, padding=1, *args, **kwargs):
+    return nn.Conv2d(
+        in_channels=in_channels,
+        out_channels=out_channels,
+        kernel_size=3,
+        stride=stride,
+        padding=padding,
+        *args,
+        **kwargs,
+    )
 
 
-def _window_partition(x: torch.Tensor, window_size: int):
-    """
-    将特征图按窗口切分为 token 序列。
-    输入: x [B, C, H, W]
-    输出:
-    - windows: [B*nW, ws*ws, C]
-    - meta: (B, C, H, W, Hp, Wp, pad_h, pad_w)
-    """
-    b, c, h, w = x.shape
-    pad_h = (window_size - h % window_size) % window_size
-    pad_w = (window_size - w % window_size) % window_size
-    if pad_h > 0 or pad_w > 0:
-        x = F.pad(x, (0, pad_w, 0, pad_h), mode="constant", value=0)
-    hp, wp = h + pad_h, w + pad_w
-
-    x = x.reshape(b, c, hp // window_size, window_size, wp // window_size, window_size)
-    x = x.permute(0, 2, 4, 3, 5, 1).contiguous()
-    windows = x.reshape(b * (hp // window_size) * (wp // window_size), window_size * window_size, c)
-    return windows, (b, c, h, w, hp, wp, pad_h, pad_w)
-
-
-def _window_reverse(windows: torch.Tensor, window_size: int, meta):
-    """将窗口 token 逆变换回特征图，输出 [B, C, H, W]。"""
-    b, c, h, w, hp, wp, pad_h, pad_w = meta
-    x = windows.reshape(b, hp // window_size, wp // window_size, window_size, window_size, c)
-    x = x.permute(0, 5, 1, 3, 2, 4).contiguous()
-    x = x.reshape(b, c, hp, wp)
-    if pad_h > 0 or pad_w > 0:
-        x = x[:, :, :h, :w]
-    return x
-
-
-def _scaled_dot_attn(
-    q: torch.Tensor,
-    k: torch.Tensor,
-    v: torch.Tensor,
-    scale: float,
-    attn_bias: Optional[torch.Tensor] = None,
-):
-    """
-    统一注意力计算入口:
-    - 使用 PyTorch 原生 SDP 注意力
-    q/k/v 形状均为 [B*, heads, N, head_dim]
-    """
-    q = q * scale
-    if not hasattr(F, "scaled_dot_product_attention"):
-        raise RuntimeError("torch.nn.functional.scaled_dot_product_attention is required")
-    return F.scaled_dot_product_attention(q, k, v, attn_mask=attn_bias, dropout_p=0.0)
-
-
-class ShallowExtraction(nn.Module):
-    """浅层特征提取: 分别对 PAN/MS 做两层卷积，输出同维特征。"""
-
-    def __init__(self, pan_channels, ms_channels, feat_dim, kernel_size):
+class CyclicShift(nn.Module):
+    def __init__(self, displacement):
         super().__init__()
-        self.pan_channels = pan_channels
-        self.pan_conv = nn.Sequential(
-            nn.Conv2d(pan_channels, feat_dim // 2, kernel_size, padding=kernel_size // 2),
-            nn.ReLU(inplace=True),
-            nn.Conv2d(feat_dim // 2, feat_dim, kernel_size, padding=kernel_size // 2),
-            nn.ReLU(inplace=True),
-        )
-        self.ms_conv = nn.Sequential(
-            nn.Conv2d(ms_channels, feat_dim // 2, kernel_size, padding=kernel_size // 2),
-            nn.ReLU(inplace=True),
-            nn.Conv2d(feat_dim // 2, feat_dim, kernel_size, padding=kernel_size // 2),
-            nn.ReLU(inplace=True),
-        )
-        # PAN 高频引导语义分支：先提高频，再映射到 feat_dim。
-        self.pan_hf_conv = nn.Sequential(
-            nn.Conv2d(pan_channels, feat_dim // 2, kernel_size, padding=kernel_size // 2),
-            nn.ReLU(inplace=True),
-            nn.Conv2d(feat_dim // 2, feat_dim, kernel_size, padding=kernel_size // 2),
-            nn.ReLU(inplace=True),
-        )
-        # 高频门控：控制高频注入强度，降低噪声引入风险。
-        self.pan_hf_gate = nn.Sequential(
-            nn.Conv2d(feat_dim * 2, feat_dim, kernel_size=1),
-            nn.Sigmoid(),
-        )
+        self.displacement = displacement
 
-        self.register_buffer(
-            "laplacian",
-            torch.tensor(
-                [[0, 1, 0],
-                 [1, -4, 1],
-                 [0, 1, 0]],
-                dtype=torch.float32,
-            ).view(1, 1, 3, 3).repeat(pan_channels, 1, 1, 1),
-            persistent=False,
-        )
-
-    def forward(self, pan, ms):
-        feat_pan = self.pan_conv(pan)
-        feat_ms = self.ms_conv(ms)
-        # 高频图: 拉普拉斯响应绝对值，强调边缘/细节。
-        pan_hf = torch.abs(F.conv2d(pan, self.laplacian, padding=1, groups=self.pan_channels))
-        pan_hf_feat = self.pan_hf_conv(pan_hf)
-        gate = self.pan_hf_gate(torch.cat([feat_pan, pan_hf_feat], dim=1))
-        feat_pan = feat_pan + gate * pan_hf_feat
-        return feat_pan, feat_ms
+    def forward(self, x):
+        return torch.roll(x, shifts=(self.displacement, self.displacement), dims=(1, 2))
 
 
-class ChannelTransformerBlock(nn.Module):
-    """通道维 Transformer block: 局部窗口注意力 + MLP 残差。"""
+def _create_mask(window_size, displacement, upper_lower, left_right):
+    mask = torch.zeros(window_size ** 2, window_size ** 2)
 
-    def __init__(self, dim, num_heads, window_size, mlp_ratio, qkv_bias):
+    if upper_lower:
+        mask[-displacement * window_size:, :-displacement * window_size] = float("-inf")
+        mask[:-displacement * window_size, -displacement * window_size:] = float("-inf")
+
+    if left_right:
+        mask = rearrange(mask, "(h1 w1) (h2 w2) -> h1 w1 h2 w2", h1=window_size, h2=window_size)
+        mask[:, -displacement:, :, :-displacement] = float("-inf")
+        mask[:, :-displacement, :, -displacement:] = float("-inf")
+        mask = rearrange(mask, "h1 w1 h2 w2 -> (h1 w1) (h2 w2)")
+
+    return mask
+
+
+def _relative_distances(window_size):
+    indices = torch.tensor([[x, y] for x in range(window_size) for y in range(window_size)])
+    return indices[None, :, :] - indices[:, None, :]
+
+
+class Residual(nn.Module):
+    def __init__(self, fn):
         super().__init__()
-        self.norm1 = nn.LayerNorm(dim)
-        self.attn = WindowSelfAttention(dim, num_heads, window_size, qkv_bias)
-        self.norm2 = nn.LayerNorm(dim)
-        mlp_hidden_dim = int(dim * mlp_ratio)
-        self.mlp = nn.Sequential(
-            nn.Linear(dim, mlp_hidden_dim),
+        self.fn = fn
+
+    def forward(self, x, **kwargs):
+        return self.fn(x, **kwargs) + x
+
+
+class PreNorm(nn.Module):
+    def __init__(self, dim, fn):
+        super().__init__()
+        self.norm = nn.LayerNorm(dim)
+        self.fn = fn
+
+    def forward(self, x, **kwargs):
+        return self.fn(self.norm(x), **kwargs)
+
+
+class FeedForward(nn.Module):
+    def __init__(self, dim, hidden_dim):
+        super().__init__()
+        self.net = nn.Sequential(
+            nn.Linear(dim, hidden_dim),
             nn.GELU(),
-            nn.Linear(mlp_hidden_dim, dim),
+            nn.Linear(hidden_dim, dim),
         )
 
     def forward(self, x):
-        b, c, h, w = x.shape
-
-        # 先转为 token 表示 [B, HW, C] 再做 LayerNorm，避免多次重复 reshape/permute 链。
-        tokens = x.flatten(2).transpose(1, 2)
-        attn_in = self.norm1(tokens).transpose(1, 2).reshape(b, c, h, w)
-        x = x + self.attn(attn_in)
-
-        tokens2 = x.flatten(2).transpose(1, 2)
-        mlp_out = self.mlp(self.norm2(tokens2)).transpose(1, 2).reshape(b, c, h, w)
-        x = x + mlp_out
-        return x
+        return self.net(x)
 
 
-class WindowSelfAttention(nn.Module):
-    """窗口自注意力: 在局部窗口内做 MHSA，并加入相对位置偏置。"""
-
-    def __init__(self, dim, num_heads, window_size, qkv_bias):
+class PatchMerging(nn.Module):
+    def __init__(self, in_channels, out_channels, downscaling_factor):
         super().__init__()
-        if dim % num_heads != 0:
-            raise ValueError(f"dim({dim}) must be divisible by num_heads({num_heads})")
-
-        self.dim = dim
-        self.num_heads = num_heads
-        self.window_size = window_size
-        self.head_dim = dim // num_heads
-        self.scale = self.head_dim ** -0.5
-
-        self.qkv = nn.Linear(dim, dim * 3, bias=qkv_bias)
-        self.proj = nn.Linear(dim, dim)
-
-        self.relative_position_bias_table = nn.Parameter(
-            torch.zeros((2 * window_size - 1) * (2 * window_size - 1), num_heads)
+        if downscaling_factor <= 0:
+            raise ValueError(f"downscaling_factor should > 0, got {downscaling_factor}")
+        self.downscaling_factor = downscaling_factor
+        self.patch_merge = nn.Unfold(
+            kernel_size=downscaling_factor,
+            stride=downscaling_factor,
+            padding=0,
         )
-        self.register_buffer(
-            "relative_position_index",
-            _build_relative_position_index(window_size),
-            persistent=False,
-        )
-        nn.init.trunc_normal_(self.relative_position_bias_table, std=0.02)
+        self.linear = nn.Linear(in_channels * downscaling_factor ** 2, out_channels)
 
     def forward(self, x):
-        windows, meta = _window_partition(x, self.window_size)
-        bw, n, c = windows.shape
+        b, _, h, w = x.shape
+        if h % self.downscaling_factor != 0 or w % self.downscaling_factor != 0:
+            raise ValueError(
+                f"Input spatial size {(h, w)} must be divisible by "
+                f"downscaling_factor={self.downscaling_factor}"
+            )
 
-        qkv = self.qkv(windows).reshape(bw, n, 3, self.num_heads, self.head_dim)
-        qkv = qkv.permute(2, 0, 3, 1, 4)
-        q, k, v = qkv[0], qkv[1], qkv[2]
-
-        # 偏置形状: [1, heads, N, N]，可直接作为 SDP attention 的 additive bias。
-        relative_bias = self.relative_position_bias_table[self.relative_position_index.reshape(-1)]
-        relative_bias = relative_bias.reshape(n, n, self.num_heads).permute(2, 0, 1).unsqueeze(0).contiguous()
-
-        out = _scaled_dot_attn(q, k, v, scale=self.scale, attn_bias=relative_bias)
-        out = out.transpose(1, 2).reshape(bw, n, c)
-        out = self.proj(out)
-        return _window_reverse(out, self.window_size, meta)
+        new_h = h // self.downscaling_factor
+        new_w = w // self.downscaling_factor
+        x = self.patch_merge(x).view(b, -1, new_h, new_w).permute(0, 2, 3, 1)
+        return self.linear(x)
 
 
-class CrossAttentionDecoder(nn.Module):
-    """交叉注意力解码: MS 特征为 Q，PAN 特征为 K/V。"""
-
-    def __init__(self, embed_dim, num_heads, window_size, qkv_bias):
+class WindowAttention(nn.Module):
+    def __init__(self, dim, heads, head_dim, shifted, window_size, relative_pos_embedding, cross_attn):
         super().__init__()
-        if num_heads <= 0:
-            raise ValueError(f"num_heads should > 0, got {num_heads}")
-        if embed_dim % num_heads != 0:
-            raise ValueError(f"embed_dim({embed_dim}) must be divisible by num_heads({num_heads})")
+        if window_size <= 0:
+            raise ValueError(f"window_size should > 0, got {window_size}")
+        if heads <= 0:
+            raise ValueError(f"heads should > 0, got {heads}")
 
-        self.embed_dim = embed_dim
-        self.num_heads = num_heads
+        inner_dim = head_dim * heads
+        self.heads = heads
+        self.scale = head_dim ** -0.5
+        self.shifted = shifted
         self.window_size = window_size
-        self.head_dim = embed_dim // num_heads
-        self.scale = self.head_dim ** -0.5
+        self.relative_pos_embedding = relative_pos_embedding
+        self.cross_attn = cross_attn
 
-        self.norm_q = nn.LayerNorm(embed_dim)
-        self.norm_kv = nn.LayerNorm(embed_dim)
-        self.q_proj = nn.Linear(embed_dim, embed_dim, bias=qkv_bias)
-        self.k_proj = nn.Linear(embed_dim, embed_dim, bias=qkv_bias)
-        self.v_proj = nn.Linear(embed_dim, embed_dim, bias=qkv_bias)
-        self.out_proj = nn.Linear(embed_dim, embed_dim)
+        if shifted:
+            displacement = window_size // 2
+            self.cyclic_shift = CyclicShift(-displacement)
+            self.cyclic_back_shift = CyclicShift(displacement)
+            self.register_buffer(
+                "upper_lower_mask",
+                _create_mask(window_size, displacement, upper_lower=True, left_right=False),
+                persistent=False,
+            )
+            self.register_buffer(
+                "left_right_mask",
+                _create_mask(window_size, displacement, upper_lower=False, left_right=True),
+                persistent=False,
+            )
 
-        self.relative_position_bias_table = nn.Parameter(
-            torch.zeros((2 * window_size - 1) * (2 * window_size - 1), num_heads)
+        if cross_attn:
+            self.to_q = nn.Linear(dim, inner_dim, bias=False)
+            self.to_kv = nn.Linear(dim, inner_dim * 2, bias=False)
+        else:
+            self.to_qkv = nn.Linear(dim, inner_dim * 3, bias=False)
+
+        if relative_pos_embedding:
+            relative_indices = _relative_distances(window_size) + window_size - 1
+            self.register_buffer("relative_indices", relative_indices, persistent=False)
+            self.pos_embedding = nn.Parameter(torch.randn(2 * window_size - 1, 2 * window_size - 1))
+        else:
+            self.pos_embedding = nn.Parameter(torch.randn(window_size ** 2, window_size ** 2))
+
+        self.to_out = nn.Linear(inner_dim, dim)
+
+    def _check_window_size(self, x):
+        _, h, w, _ = x.shape
+        if h % self.window_size != 0 or w % self.window_size != 0:
+            raise ValueError(
+                f"Feature spatial size {(h, w)} must be divisible by window_size={self.window_size}"
+            )
+
+    def forward(self, x, context=None):
+        self._check_window_size(x)
+        if self.cross_attn:
+            if context is None:
+                raise ValueError("cross attention requires context")
+            self._check_window_size(context)
+            if x.shape[:3] != context.shape[:3]:
+                raise ValueError("cross attention target and context must share B/H/W")
+
+        if self.shifted:
+            x = self.cyclic_shift(x)
+            if self.cross_attn:
+                context = self.cyclic_shift(context)
+
+        b, n_h, n_w, _, h = *x.shape, self.heads
+        if self.cross_attn:
+            q = self.to_q(x)
+            k, v = self.to_kv(context).chunk(2, dim=-1)
+        else:
+            q, k, v = self.to_qkv(x).chunk(3, dim=-1)
+
+        nw_h = n_h // self.window_size
+        nw_w = n_w // self.window_size
+        q, k, v = map(
+            lambda t: rearrange(
+                t,
+                "b (nw_h w_h) (nw_w w_w) (h d) -> b h (nw_h nw_w) (w_h w_w) d",
+                h=h,
+                w_h=self.window_size,
+                w_w=self.window_size,
+            ),
+            (q, k, v),
         )
-        self.register_buffer(
-            "relative_position_index",
-            _build_relative_position_index(window_size),
-            persistent=False,
+
+        dots = einsum("b h w i d, b h w j d -> b h w i j", q, k) * self.scale
+
+        if self.relative_pos_embedding:
+            dots = dots + self.pos_embedding[
+                self.relative_indices[:, :, 0],
+                self.relative_indices[:, :, 1],
+            ]
+        else:
+            dots = dots + self.pos_embedding
+
+        if self.shifted:
+            dots[:, :, -nw_w:] += self.upper_lower_mask
+            dots[:, :, nw_w - 1::nw_w] += self.left_right_mask
+
+        attn = dots.softmax(dim=-1)
+        out = einsum("b h w i j, b h w j d -> b h w i d", attn, v)
+        out = rearrange(
+            out,
+            "b h (nw_h nw_w) (w_h w_w) d -> b (nw_h w_h) (nw_w w_w) (h d)",
+            h=h,
+            w_h=self.window_size,
+            w_w=self.window_size,
+            nw_h=nw_h,
+            nw_w=nw_w,
         )
-        nn.init.trunc_normal_(self.relative_position_bias_table, std=0.02)
+        out = self.to_out(out)
 
-        # 轻量门控融合：先估计门控，再残差融合，最后卷积整合。
-        self.gate = nn.Sequential(
-            nn.Conv2d(embed_dim * 2, embed_dim, kernel_size=1),
-            nn.Sigmoid(),
-        )
-        self.fusion = nn.Sequential(
-            nn.Conv2d(embed_dim, embed_dim, 3, padding=1),
-            nn.ReLU(inplace=True),
-        )
-
-    def forward(self, ms_feat, pan_shallow_feat):
-        b, c, h, w = ms_feat.shape
-        if pan_shallow_feat.shape[:2] != (b, c):
-            raise ValueError("ms_feat and pan_shallow_feat must share batch/channel dimensions")
-        if pan_shallow_feat.shape[-2:] != (h, w):
-            raise ValueError("ms_feat and pan_shallow_feat must share spatial dimensions")
-
-        q_windows, meta = _window_partition(ms_feat, self.window_size)
-        kv_windows, _ = _window_partition(pan_shallow_feat, self.window_size)
-        bw, n, _ = q_windows.shape
-
-        q_tokens = self.norm_q(q_windows)
-        kv_tokens = self.norm_kv(kv_windows)
-
-        q = self.q_proj(q_tokens).reshape(bw, n, self.num_heads, self.head_dim).permute(0, 2, 1, 3)
-        k = self.k_proj(kv_tokens).reshape(bw, n, self.num_heads, self.head_dim).permute(0, 2, 1, 3)
-        v = self.v_proj(kv_tokens).reshape(bw, n, self.num_heads, self.head_dim).permute(0, 2, 1, 3)
-
-        relative_bias = self.relative_position_bias_table[self.relative_position_index.reshape(-1)]
-        relative_bias = relative_bias.reshape(n, n, self.num_heads).permute(2, 0, 1).unsqueeze(0).contiguous()
-
-        cross = _scaled_dot_attn(q, k, v, scale=self.scale, attn_bias=relative_bias)
-        cross = cross.transpose(1, 2).reshape(bw, n, c)
-        cross = self.out_proj(cross)
-        cross = _window_reverse(cross, self.window_size, meta)
-
-        gate = self.gate(torch.cat([ms_feat, cross], dim=1))
-        fused = ms_feat + gate * cross
-        out = self.fusion(fused)
+        if self.shifted:
+            out = self.cyclic_back_shift(out)
         return out
 
 
-class Reconstruction(nn.Module):
-    """重建头: 若干卷积后回归到多光谱通道数。"""
-
-    def __init__(self, in_dim, out_channels, num_layers, kernel_size):
+class SwinBlock(nn.Module):
+    def __init__(self, dim, heads, head_dim, mlp_dim, shifted, window_size, relative_pos_embedding, cross_attn):
         super().__init__()
-        layers = []
-        for _ in range(num_layers - 1):
-            layers.append(nn.Conv2d(in_dim, in_dim, kernel_size, padding=kernel_size // 2))
-            layers.append(nn.ReLU(inplace=True))
-        layers.append(nn.Conv2d(in_dim, out_channels, kernel_size, padding=kernel_size // 2))
-        self.conv = nn.Sequential(*layers)
+        self.cross_attn = cross_attn
+        self.attention_block = Residual(
+            PreNorm(
+                dim,
+                WindowAttention(
+                    dim=dim,
+                    heads=heads,
+                    head_dim=head_dim,
+                    shifted=shifted,
+                    window_size=window_size,
+                    relative_pos_embedding=relative_pos_embedding,
+                    cross_attn=cross_attn,
+                ),
+            )
+        )
+        self.mlp_block = Residual(PreNorm(dim, FeedForward(dim=dim, hidden_dim=mlp_dim)))
+
+    def forward(self, x, context=None):
+        if self.cross_attn:
+            x = self.attention_block(x, context=context)
+        else:
+            x = self.attention_block(x)
+        return self.mlp_block(x)
+
+
+class SwinModule(nn.Module):
+    def __init__(
+        self,
+        in_channels,
+        hidden_dimension,
+        layers,
+        downscaling_factor,
+        num_heads,
+        head_dim,
+        window_size,
+        relative_pos_embedding=True,
+        cross_attn=False,
+    ):
+        super().__init__()
+        if layers % 2 != 0:
+            raise ValueError("SwinModule layers must be divisible by 2")
+
+        self.cross_attn = cross_attn
+        self.patch_partition = PatchMerging(
+            in_channels=in_channels,
+            out_channels=hidden_dimension,
+            downscaling_factor=downscaling_factor,
+        )
+        self.layers = nn.ModuleList()
+        for _ in range(layers // 2):
+            self.layers.append(
+                nn.ModuleList(
+                    [
+                        SwinBlock(
+                            dim=hidden_dimension,
+                            heads=num_heads,
+                            head_dim=head_dim,
+                            mlp_dim=hidden_dimension * 4,
+                            shifted=False,
+                            window_size=window_size,
+                            relative_pos_embedding=relative_pos_embedding,
+                            cross_attn=cross_attn,
+                        ),
+                        SwinBlock(
+                            dim=hidden_dimension,
+                            heads=num_heads,
+                            head_dim=head_dim,
+                            mlp_dim=hidden_dimension * 4,
+                            shifted=True,
+                            window_size=window_size,
+                            relative_pos_embedding=relative_pos_embedding,
+                            cross_attn=cross_attn,
+                        ),
+                    ]
+                )
+            )
+
+    def forward(self, x, context=None):
+        x = self.patch_partition(x)
+        if self.cross_attn:
+            if context is None:
+                raise ValueError("SwinModule cross attention requires context")
+            context = self.patch_partition(context)
+
+        for regular_block, shifted_block in self.layers:
+            if self.cross_attn:
+                x = regular_block(x, context=context)
+                x = shifted_block(x, context=context)
+            else:
+                x = regular_block(x)
+                x = shifted_block(x)
+        return x.permute(0, 3, 1, 2).contiguous()
+
+
+class PanFormerReconstructionHead(nn.Module):
+    def __init__(self, in_channels, hidden_channels, out_channels, scale_factor):
+        super().__init__()
+        if scale_factor <= 0:
+            raise ValueError(f"scale_factor should > 0, got {scale_factor}")
+        self.scale_factor = scale_factor
+        self.head = nn.Sequential(
+            conv3x3(in_channels, hidden_channels * scale_factor ** 2),
+            nn.PixelShuffle(scale_factor),
+            nn.ReLU(True),
+            conv3x3(hidden_channels, hidden_channels),
+            nn.ReLU(True),
+            conv3x3(hidden_channels, out_channels),
+        )
 
     def forward(self, x):
-        return self.conv(x)
-
-
-class SpectralSelfAttention(nn.Module):
-    """光谱维自注意力: 在 [N, C] token 表示上建模通道关系。"""
-
-    def __init__(self, dim, num_heads, qkv_bias):
-        super().__init__()
-        if dim % num_heads != 0:
-            raise ValueError(f"dim({dim}) must be divisible by num_heads({num_heads})")
-
-        self.dim = dim
-        self.num_heads = num_heads
-        self.head_dim = dim // num_heads
-        self.scale = self.head_dim ** -0.5
-
-        self.qkv = nn.Linear(dim, dim * 3, bias=qkv_bias)
-        self.proj = nn.Linear(dim, dim)
-
-    def forward(self, x):
-        b, c, h, w = x.shape
-        tokens = x.flatten(2).transpose(1, 2)  # [B, N, C]
-
-        qkv = self.qkv(tokens).reshape(b, h * w, 3, self.num_heads, self.head_dim)
-        qkv = qkv.permute(2, 0, 3, 1, 4)
-        q, k, v = qkv[0], qkv[1], qkv[2]
-
-        out = _scaled_dot_attn(q, k, v, scale=self.scale, attn_bias=None)
-        out = out.transpose(1, 2).reshape(b, h * w, c)
-        out = self.proj(out)
-        return out.transpose(1, 2).reshape(b, c, h, w)
+        return self.head(x)

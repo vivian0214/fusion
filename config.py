@@ -19,9 +19,9 @@ class Config(dict):
     # 保存与日志
     # experiment_name = "stage pansharpening_v1"
     # experiment_name = "stage pansharpening_v2"  # 模型名
-    log_dir = root_path / "tensor_data/model2-train5"  # tensorboard 路径
+    log_dir = root_path / "tensor_data/model3-train1"  # tensorboard 路径
     save_interval = 20  # 每隔多少epoch保存一次
-    save_dir = root_path / "checkpoints/model2-train5"  # 保存点路径
+    save_dir = root_path / "checkpoints/model3-train1"  # 保存点路径
 
     resume = False  # 是否从指定检查点恢复
     latest_interval = 5
@@ -29,7 +29,7 @@ class Config(dict):
 
     # 初始化使用的模型
     start_model=False
-    start_ckp = root_path / "checkpoints/model2-train2/best.pth"
+    start_ckp = None
 
     # 训练参数（丹炉）
     stage1_epochs = 1200
@@ -133,27 +133,16 @@ class Config(dict):
     # need_channel=4  测试后可删
     # sp_chose_method=None  测试后可删
 
-    # 模型参数
-    # 浅层
-    shallow_feat_dim = 64
-    shallow_kernel_size=3
-    # transformer
-    trans_num_heads=8
-    trans_mlp_ratio=2
-    trans_qkv_bias=True # liner是否使用kx+b的b
-    trans_num_layers_ms=4
-    trans_num_layers_pan=2  # PAN 分支减半（与 MS 分支分开配置）
-    trans_num_layers=trans_num_layers_ms  # 兼容旧代码
-    trans_window_size = 16 # transformer window size
-    trans_window_ratio=wald_scale  # 分层窗口比例，与 wald_scale 保持一致
-    # 融合
-    cross_num_heads=trans_num_heads
-    cross_num_layers=2  # CrossAttentionDecoder 作用在 MS 后 n 层
-    cross_window_size=trans_window_size
-    # 重建
-    recon_layers_num=4
-    recon_kernel_size=3
-    residual_alpha_init = 0.2
+    # PanFormer风格模型参数
+    panformer_n_feats = 64
+    panformer_n_heads = 4
+    panformer_head_dim = 16
+    panformer_win_size = 4
+    panformer_n_blocks = 3
+    panformer_cross_module = ('pan', 'ms')  # 融合特征来源，选项：'pan', 'ms'，至少一个
+    panformer_cat_feat = ('pan', 'ms')  # 连接特征来源，选项：'pan', 'ms'，至少一个
+    panformer_sa_fusion = False # 是否在编码器阶段就进行自注意力融合
+    output_clamp = True
 
     # depths = [2, 2, 2]  # unused
     # window_size = 8  # 窗口大小

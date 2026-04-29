@@ -1,23 +1,8 @@
 # 定义全色锐化模型的顶层网络结构。
-import torch.nn as nn
-import torch.nn.functional as F
 import torch
+import torch.nn as nn
 
-from modules import ChannelTransformerBlock, CrossAttentionDecoder, Reconstruction, ShallowExtraction
-
-
-def _get_layer_window(base_window: int, ratio: int, layer_idx: int, total_layers: int) -> int:
-    """
-    分层窗口策略:
-    - 前半层使用 base_window
-    - 后半层使用 base_window // ratio
-    """
-    if ratio <= 1 or total_layers <= 1:
-        return max(1, base_window)
-    split = total_layers // 2
-    if layer_idx < split:
-        return max(1, base_window)
-    return max(1, base_window // ratio)
+from modules import PanFormerReconstructionHead, SwinModule
 
 
 class PansharpeningNet(nn.Module):
@@ -25,126 +10,199 @@ class PansharpeningNet(nn.Module):
         super().__init__()
         self.config = config
 
-        self.ms_layers = config.trans_num_layers_ms
-        self.pan_layers = config.trans_num_layers_pan
-        self.cross_layers = config.cross_num_layers
+        n_feats = config.panformer_n_feats
+        n_heads = config.panformer_n_heads
+        head_dim = config.panformer_head_dim
+        win_size = config.panformer_win_size
+        n_blocks = config.panformer_n_blocks
+        self.cross_module = tuple(config.panformer_cross_module)
+        self.cat_feat = tuple(config.panformer_cat_feat)
+        self.output_clamp = bool(config.output_clamp)
 
-        if self.ms_layers <= 0:
-            raise ValueError(f"trans_num_layers_ms should > 0, got {self.ms_layers}")
-        if self.pan_layers <= 0:
-            raise ValueError(f"trans_num_layers_pan should > 0, got {self.pan_layers}")
-        if self.cross_layers < 0:
-            raise ValueError(f"cross_num_layers should >= 0, got {self.cross_layers}")
-        if self.cross_layers > self.ms_layers:
-            raise ValueError(
-                f"cross_num_layers({self.cross_layers}) should <= trans_num_layers_ms({self.ms_layers})"
+        if config.wald_scale != 2:
+            raise ValueError(f"PanFormer rewrite expects wald_scale=2, got {config.wald_scale}")
+        if config.pan_channels != 1:
+            raise ValueError(f"PanFormer rewrite expects pan_channels=1, got {config.pan_channels}")
+        if config.ms_channels <= 0:
+            raise ValueError(f"ms_channels should > 0, got {config.ms_channels}")
+        if n_feats <= 0:
+            raise ValueError(f"panformer_n_feats should > 0, got {n_feats}")
+        if n_heads <= 0:
+            raise ValueError(f"panformer_n_heads should > 0, got {n_heads}")
+        if head_dim <= 0:
+            raise ValueError(f"panformer_head_dim should > 0, got {head_dim}")
+        if win_size <= 0:
+            raise ValueError(f"panformer_win_size should > 0, got {win_size}")
+        if n_blocks < 0:
+            raise ValueError(f"panformer_n_blocks should >= 0, got {n_blocks}")
+        if not self.cat_feat:
+            raise ValueError("panformer_cat_feat should not be empty")
+
+        valid_feat_names = {"pan", "ms"}
+        unknown_cross = set(self.cross_module) - valid_feat_names
+        unknown_cat = set(self.cat_feat) - valid_feat_names
+        if unknown_cross:
+            raise ValueError(f"Unsupported panformer_cross_module values: {sorted(unknown_cross)}")
+        if unknown_cat:
+            raise ValueError(f"Unsupported panformer_cat_feat values: {sorted(unknown_cat)}")
+
+        pan_encoder = [
+            SwinModule(
+                in_channels=config.pan_channels,
+                hidden_dimension=n_feats,
+                layers=2,
+                downscaling_factor=config.wald_scale,
+                num_heads=n_heads,
+                head_dim=head_dim,
+                window_size=win_size,
+                relative_pos_embedding=True,
+                cross_attn=False,
+            ),
+            SwinModule(
+                in_channels=n_feats,
+                hidden_dimension=n_feats,
+                layers=2,
+                downscaling_factor=1,
+                num_heads=n_heads,
+                head_dim=head_dim,
+                window_size=win_size,
+                relative_pos_embedding=True,
+                cross_attn=False,
+            ),
+        ]
+        ms_encoder = [
+            SwinModule(
+                in_channels=config.ms_channels,
+                hidden_dimension=n_feats,
+                layers=2,
+                downscaling_factor=1,
+                num_heads=n_heads,
+                head_dim=head_dim,
+                window_size=win_size,
+                relative_pos_embedding=True,
+                cross_attn=False,
+            ),
+            SwinModule(
+                in_channels=n_feats,
+                hidden_dimension=n_feats,
+                layers=2,
+                downscaling_factor=1,
+                num_heads=n_heads,
+                head_dim=head_dim,
+                window_size=win_size,
+                relative_pos_embedding=True,
+                cross_attn=False,
+            ),
+        ]
+
+        if "pan" not in self.cross_module and config.panformer_sa_fusion:
+            pan_encoder.append(
+                SwinModule(
+                    in_channels=n_feats,
+                    hidden_dimension=n_feats,
+                    layers=2,
+                    downscaling_factor=1,
+                    num_heads=n_heads,
+                    head_dim=head_dim,
+                    window_size=win_size,
+                    relative_pos_embedding=True,
+                    cross_attn=False,
+                )
+            )
+        if "ms" not in self.cross_module and config.panformer_sa_fusion:
+            ms_encoder.append(
+                SwinModule(
+                    in_channels=n_feats,
+                    hidden_dimension=n_feats,
+                    layers=2,
+                    downscaling_factor=1,
+                    num_heads=n_heads,
+                    head_dim=head_dim,
+                    window_size=win_size,
+                    relative_pos_embedding=True,
+                    cross_attn=False,
+                )
             )
 
-        base_window = config.trans_window_size
-        hier_ratio = config.trans_window_ratio
-        if base_window <= 0:
-            raise ValueError(f"trans_window_size should > 0, got {base_window}")
-        if hier_ratio <= 0:
-            raise ValueError(f"trans_window_ratio should > 0, got {hier_ratio}")
+        self.pan_encoder = nn.Sequential(*pan_encoder)
+        self.ms_encoder = nn.Sequential(*ms_encoder)
+        self.cross_decoders = nn.ModuleDict()
+        if "pan" in self.cross_module:
+            self.cross_decoders["pan_cross_ms"] = nn.ModuleList(
+                [
+                    SwinModule(
+                        in_channels=n_feats,
+                        hidden_dimension=n_feats,
+                        layers=2,
+                        downscaling_factor=1,
+                        num_heads=n_heads,
+                        head_dim=head_dim,
+                        window_size=win_size,
+                        relative_pos_embedding=True,
+                        cross_attn=True,
+                    )
+                    for _ in range(n_blocks)
+                ]
+            )
+        if "ms" in self.cross_module:
+            self.cross_decoders["ms_cross_pan"] = nn.ModuleList(
+                [
+                    SwinModule(
+                        in_channels=n_feats,
+                        hidden_dimension=n_feats,
+                        layers=2,
+                        downscaling_factor=1,
+                        num_heads=n_heads,
+                        head_dim=head_dim,
+                        window_size=win_size,
+                        relative_pos_embedding=True,
+                        cross_attn=True,
+                    )
+                    for _ in range(n_blocks)
+                ]
+            )
 
-        # 阶段1: 浅层特征提取（含 PAN 高频引导分支）
-        self.shallow_extract = ShallowExtraction(
-            pan_channels=config.pan_channels,
-            ms_channels=config.ms_channels,
-            feat_dim=config.shallow_feat_dim,
-            kernel_size=config.shallow_kernel_size,
-        )
-
-        # 阶段2: MS 分支 Transformer 编码
-        self.transformer_blocks_ms = nn.ModuleList(
-            [
-                ChannelTransformerBlock(
-                    dim=config.shallow_feat_dim,
-                    num_heads=config.trans_num_heads,
-                    window_size=_get_layer_window(base_window, hier_ratio, i, self.ms_layers),
-                    mlp_ratio=config.trans_mlp_ratio,
-                    qkv_bias=config.trans_qkv_bias,
-                )
-                for i in range(self.ms_layers)
-            ]
-        )
-
-        # 阶段2: PAN 分支 Transformer 编码（层数可与 MS 不同，默认减半）
-        self.transformer_blocks_pan = nn.ModuleList(
-            [
-                ChannelTransformerBlock(
-                    dim=config.shallow_feat_dim,
-                    num_heads=config.trans_num_heads,
-                    window_size=_get_layer_window(base_window, hier_ratio, i, self.pan_layers),
-                    mlp_ratio=config.trans_mlp_ratio,
-                    qkv_bias=config.trans_qkv_bias,
-                )
-                for i in range(self.pan_layers)
-            ]
-        )
-
-        # 阶段3: 在 MS 后 n 层叠加 CrossAttentionDecoder
-        cross_heads = config.cross_num_heads
-        cross_window = config.cross_window_size
-        if cross_heads <= 0:
-            raise ValueError(f"cross_num_heads should > 0, got {cross_heads}")
-        if cross_window <= 0:
-            raise ValueError(f"cross_window_size should > 0, got {cross_window}")
-        self.cross_decoders = nn.ModuleList(
-            [
-                CrossAttentionDecoder(
-                    embed_dim=config.shallow_feat_dim,
-                    num_heads=cross_heads,
-                    window_size=cross_window,
-                    qkv_bias=config.trans_qkv_bias,
-                )
-                for _ in range(self.cross_layers)
-            ]
-        )
-
-        # 阶段4: 重建
-        self.reconstruction = Reconstruction(
-            in_dim=config.shallow_feat_dim,
+        self.reconstruction = PanFormerReconstructionHead(
+            in_channels=n_feats * len(self.cat_feat),
+            hidden_channels=n_feats,
             out_channels=config.ms_channels,
-            num_layers=config.recon_layers_num,
-            kernel_size=config.recon_kernel_size,
+            scale_factor=config.wald_scale,
         )
-        alpha_init = float(config.residual_alpha_init)
-        self.residual_alpha = nn.Parameter(torch.tensor(alpha_init, dtype=torch.float32))
-
-    def _select_pan_state(self, pan_states, tail_idx):
-        """把 cross tail 索引映射到 PAN 后段特征。"""
-        if len(pan_states) == 0:
-            raise ValueError("pan_states should not be empty")
-        if self.cross_layers <= 0:
-            return pan_states[-1]
-        start = max(0, len(pan_states) - self.cross_layers)
-        idx = min(start + tail_idx, len(pan_states) - 1)
-        return pan_states[idx]
 
     def forward(self, pan, ms):
-        # 将 LR-MS 上采样到 PAN 分辨率
-        ms_up = F.interpolate(ms, size=pan.shape[-2:], mode="bicubic", align_corners=False)
-        pan_feat, ms_feat = self.shallow_extract(pan, ms_up)  # [B, C, H, W]
+        if pan.shape[-2] != ms.shape[-2] * self.config.wald_scale:
+            raise ValueError("PAN height must be wald_scale times MS height")
+        if pan.shape[-1] != ms.shape[-1] * self.config.wald_scale:
+            raise ValueError("PAN width must be wald_scale times MS width")
 
-        # 先编码 PAN 分支，并保留各层状态用于后段 cross-attn。
-        pan_states = [pan_feat]
-        y = pan_feat
-        for blk in self.transformer_blocks_pan:
-            y = blk(y)
-            pan_states.append(y)
+        pan_feat = self.pan_encoder(pan)
+        ms_feat = self.ms_encoder(ms)
+        if pan_feat.shape != ms_feat.shape:
+            raise ValueError(
+                f"PAN/MS encoded feature shapes must match, got {tuple(pan_feat.shape)} and {tuple(ms_feat.shape)}"
+            )
 
-        # 编码 MS 分支；仅在后 n 层插入 cross-attn。
-        x = ms_feat
-        tail_start = max(0, self.ms_layers - self.cross_layers)
-        for i, blk in enumerate(self.transformer_blocks_ms):
-            x = blk(x)
-            if i >= tail_start and self.cross_layers > 0:
-                tail_idx = i - tail_start
-                pan_ref = self._select_pan_state(pan_states, tail_idx)
-                x = self.cross_decoders[tail_idx](x, pan_ref)
+        last_pan_feat = pan_feat
+        last_ms_feat = ms_feat
+        for i in range(self.config.panformer_n_blocks):
+            pan_cross_ms_feat = None
+            ms_cross_pan_feat = None
+            if "pan" in self.cross_module:
+                pan_cross_ms_feat = self.cross_decoders["pan_cross_ms"][i](last_pan_feat, last_ms_feat)
+            if "ms" in self.cross_module:
+                ms_cross_pan_feat = self.cross_decoders["ms_cross_pan"][i](last_ms_feat, last_pan_feat)
+            if pan_cross_ms_feat is not None:
+                last_pan_feat = pan_cross_ms_feat
+            if ms_cross_pan_feat is not None:
+                last_ms_feat = ms_cross_pan_feat
 
-        out = self.reconstruction(x)  # [B, C_ms, H, W]
-        alpha = torch.clamp(self.residual_alpha, 0.0, 1.0)
-        out = ms_up + alpha * out  # 全局残差学习（可学习缩放）
-        return out
+        cat_list = []
+        if "pan" in self.cat_feat:
+            cat_list.append(last_pan_feat)
+        if "ms" in self.cat_feat:
+            cat_list.append(last_ms_feat)
+
+        output = self.reconstruction(torch.cat(cat_list, dim=1))
+        if self.output_clamp:
+            output = torch.clamp(output, 0.0, 1.0)
+        return output
