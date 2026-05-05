@@ -2,7 +2,6 @@
 from pathlib import Path
 import sys
 from functools import partial
-from typing import Union
 
 PROJECT_ROOT = Path(__file__).resolve().parents[1]
 if str(PROJECT_ROOT) not in sys.path:
@@ -17,7 +16,7 @@ class TestConfig(dict):
 
     # root_path=r'/home/vivian-he/projects/fusion/'
     root_path=PROJECT_ROOT
-    model_path=root_path / "checkpoints/model2-train5/best.pth"
+    model_path=root_path / "checkpoints/model4-train4/best.pth"
 
     # runtime
     device = "cuda"
@@ -33,7 +32,7 @@ class TestConfig(dict):
     pan_channels = 1
     ms_channels = 9
     test_hr_ms_dir = root_path / "data" / "cutdata_9ch" / "test"
-    list_func = staticmethod(partial(list_files, recursive=True))
+    list_func = staticmethod(partial(list_files, include_ext='.mat', recursive=True))
     # 旧随机抽通道配置，取消注释可回退：
     # channel_sample_mode = 'fixed_per_sample'
     # channel_seed = 2026
@@ -53,6 +52,11 @@ class TestConfig(dict):
     wald_method = "bicubic"
     pan_method = None
     transform = None
+    norm_mode = 'shared_minmax'
+    norm_scale = 1.0
+    noise_std_lr = 0.01
+    noise_std_pan = 0.01
+    noise_train_only = True
 
     # model structure (must match training)
     panformer_n_feats = 64
@@ -67,4 +71,4 @@ class TestConfig(dict):
 
     # checkpoint / outputs
     # checkpoint_path = root_path / "checkpoints" / "model1-train4.pth"
-    output_dir = root_path / "results/model2-train5"  # 可视化结果输出目录
+    output_dir = root_path / "results/model4-train4"  # 可视化结果输出目录

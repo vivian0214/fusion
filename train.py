@@ -32,9 +32,14 @@ def setup_model(config):
     """创建模型、损失函数、优化器和学习率调度器"""
     if config.warmup_epochs < 0:
         raise ValueError(f"warmup_epochs should >= 0, got {config.warmup_epochs}")
-    if config.num_epochs <= config.warmup_epochs:
+    if config.hold_lr_epochs < 0:
+        raise ValueError(f"hold_lr_epochs should >= 0, got {config.hold_lr_epochs}")
+    cosine_epochs = config.num_epochs - config.warmup_epochs - config.hold_lr_epochs
+    if cosine_epochs <= 0:
         raise ValueError(
-            f"num_epochs({config.num_epochs}) should be greater than warmup_epochs({config.warmup_epochs})"
+            "num_epochs should be greater than warmup_epochs + hold_lr_epochs, "
+            f"got num_epochs={config.num_epochs}, warmup_epochs={config.warmup_epochs}, "
+            f"hold_lr_epochs={config.hold_lr_epochs}"
         )
 
     model = PansharpeningNet(config).to(config.device)
@@ -46,6 +51,7 @@ def setup_model(config):
         ssim_weight=config.ssim_weight,
         edge_weight=config.edge_weight,
         supervised_flag=True,
+        reconstruction_loss_type=config.loss_type,
     ).to(config.device)
     optimizer = optim.Adam(
         model.parameters(),
@@ -53,22 +59,37 @@ def setup_model(config):
         weight_decay=config.weight_decay,
     )
 
-    warmup_scheduler = optim.lr_scheduler.LinearLR(
-        optimizer,
-        start_factor=config.warm_factor,
-        end_factor=1.0,
-        total_iters=config.warmup_epochs,
-    )
+    schedulers = []
+    milestones = []
+    next_milestone = 0
+    if config.warmup_epochs > 0:
+        schedulers.append(
+            optim.lr_scheduler.LinearLR(
+                optimizer,
+                start_factor=config.warm_factor,
+                end_factor=1.0,
+                total_iters=config.warmup_epochs,
+            )
+        )
+        next_milestone += config.warmup_epochs
+        milestones.append(next_milestone)
+    if config.hold_lr_epochs > 0:
+        schedulers.append(
+            optim.lr_scheduler.ConstantLR(
+                optimizer,
+                factor=1.0,
+                total_iters=config.hold_lr_epochs,
+            )
+        )
+        next_milestone += config.hold_lr_epochs
+        milestones.append(next_milestone)
     cosine_scheduler = optim.lr_scheduler.CosineAnnealingLR(
         optimizer,
-        T_max=config.num_epochs - config.warmup_epochs,
+        T_max=cosine_epochs,
         eta_min=config.min_lr,
     )
-    scheduler = optim.lr_scheduler.SequentialLR(
-        optimizer,
-        schedulers=[warmup_scheduler, cosine_scheduler],
-        milestones=[config.warmup_epochs],
-    )
+    schedulers.append(cosine_scheduler)
+    scheduler = optim.lr_scheduler.SequentialLR(optimizer, schedulers=schedulers, milestones=milestones)
     return model, criterion, optimizer, scheduler
 
 

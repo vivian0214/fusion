@@ -19,9 +19,9 @@ class Config(dict):
     # 保存与日志
     # experiment_name = "stage pansharpening_v1"
     # experiment_name = "stage pansharpening_v2"  # 模型名
-    log_dir = root_path / "tensor_data/model3-train1"  # tensorboard 路径
+    log_dir = root_path / "tensor_data/model4-train2"  # tensorboard 路径
     save_interval = 20  # 每隔多少epoch保存一次
-    save_dir = root_path / "checkpoints/model3-train1"  # 保存点路径
+    save_dir = root_path / "checkpoints/model4-train2"  # 保存点路径
 
     resume = False  # 是否从指定检查点恢复
     latest_interval = 5
@@ -32,11 +32,11 @@ class Config(dict):
     start_ckp = None
 
     # 训练参数（丹炉）
-    stage1_epochs = 1200
+    stage1_epochs = 10000
     stage2_epochs = 800
     num_epochs = stage1_epochs
     learning_rate = 3e-5
-    min_lr=1e-8
+    min_lr=1e-7
     weight_decay = 1e-4
     grad_clip_norm = 1.0
     # weight_decay = 0.01  # unused
@@ -47,12 +47,13 @@ class Config(dict):
 
 
     # 两阶段损失权重
-    stage1_l1_weight = 0.55
-    stage1_sam_weight = 0.20
-    stage1_spatial_weight = 0.15
-    stage1_correlation_weight = 0.08
+    loss_type = 'l1'
+    stage1_l1_weight = 1.0
+    stage1_sam_weight = 0.0
+    stage1_spatial_weight = 0.0
+    stage1_correlation_weight = 0.0
     stage1_ssim_weight = 0.0
-    stage1_edge_weight = 0.15
+    stage1_edge_weight = 0.0
 
     l1_weight = stage1_l1_weight
     sam_weight = stage1_sam_weight
@@ -61,12 +62,12 @@ class Config(dict):
     ssim_weight = stage1_ssim_weight
     edge_weight = stage1_edge_weight
 
-    stage2_l1_weight = 0.45
-    stage2_sam_weight = 0.20
-    stage2_spatial_weight = 0.02
-    stage2_correlation_weight = 0.20
+    stage2_l1_weight = 1.0
+    stage2_sam_weight = 0.0
+    stage2_spatial_weight = 0.0
+    stage2_correlation_weight = 0.0
     stage2_ssim_weight = 0.0
-    stage2_edge_weight = 0.02
+    stage2_edge_weight = 0.0
     stage2_freeze_backbone = True
 
     # 运行参数（火候）
@@ -84,6 +85,7 @@ class Config(dict):
     train_batch_size = 16  # 训练集batch
     val_batch_size = 16  # 测试集batch
     warmup_epochs = 5  # 学习率预热
+    hold_lr_epochs = 0
     warm_factor=0.1
     num_workers = 4
 
