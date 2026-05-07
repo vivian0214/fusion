@@ -19,9 +19,9 @@ class Config(dict):
     # 保存与日志
     # experiment_name = "stage pansharpening_v1"
     # experiment_name = "stage pansharpening_v2"  # 模型名
-    log_dir = root_path / "tensor_data/model4-train2"  # tensorboard 路径
+    log_dir = root_path / "tensor_data/model4-train4"  # tensorboard 路径
     save_interval = 20  # 每隔多少epoch保存一次
-    save_dir = root_path / "checkpoints/model4-train2"  # 保存点路径
+    save_dir = root_path / "checkpoints/model4-train4"  # 保存点路径
 
     resume = False  # 是否从指定检查点恢复
     latest_interval = 5
