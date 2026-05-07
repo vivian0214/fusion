@@ -98,6 +98,22 @@ def _set_requires_grad(module, flag):
         p.requires_grad = flag
 
 
+def _load_stage2_start_model(model, checkpoint_state):
+    """二阶段迁移加载：只允许一阶段模型缺少新增物理模块权重。"""
+    incompatible = model.load_state_dict(checkpoint_state, strict=False)
+    allowed_missing_prefixes = ("physics_descriptor", "physics_conditioner.")
+    bad_missing = [
+        key for key in incompatible.missing_keys
+        if not key.startswith(allowed_missing_prefixes)
+    ]
+    if bad_missing:
+        raise RuntimeError(f"Unexpected missing keys when loading start model: {bad_missing}")
+    if incompatible.unexpected_keys:
+        raise RuntimeError(f"Unexpected keys when loading start model: {incompatible.unexpected_keys}")
+    print(f"Missing keys while loading start model: {incompatible.missing_keys}")
+    print(f"Unexpected keys while loading start model: {incompatible.unexpected_keys}")
+
+
 def apply_training_stage(model, criterion, config, stage_name):
     if stage_name == 'spatial_pretrain':
         criterion.set_weights(
@@ -151,7 +167,7 @@ def train(config):
         if not start_ckp.is_file():
             raise FileNotFoundError(f"start_ckp not found: {start_ckp}")
         checkpoint = torch.load(start_ckp, map_location=config.device)
-        model.load_state_dict(checkpoint['model_state_dict'])
+        _load_stage2_start_model(model, checkpoint['model_state_dict'])
         print(f"Initial model with {start_ckp}")
 
     best_val_loss = float('inf')
