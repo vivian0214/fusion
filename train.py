@@ -124,6 +124,8 @@ def apply_training_stage(model, criterion, config, stage_name):
             _set_requires_grad(model, False)
             _set_requires_grad(model.cross_decoders, True)
             _set_requires_grad(model.reconstruction, True)
+            if config.use_physics_conditioning:
+                _set_requires_grad(model.physics_conditioner, True)
         else:
             _set_requires_grad(model, True)
         return

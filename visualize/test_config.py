@@ -41,6 +41,10 @@ class TestConfig(dict):
     #                                  channel_seed=channel_seed))
     channel_sample_mode = 'known_filter_bank'
     filter_bank_dir = root_path / "data" / "filter_banks"
+    # 物理曲线配置需与训练保持一致。
+    filter_transmittance_path = root_path / "data" / "physics" / "filter_transmittance_9ch.npz"
+    detector_response_path = root_path / "data" / "physics" / "detector_responses.npz"
+    use_physics_conditioning = True
     read_func = staticmethod(partial(_load_image, need_channel=ms_channels,
                                      channel_sample_mode=channel_sample_mode,
                                      filter_bank_dir=filter_bank_dir))
@@ -51,6 +55,8 @@ class TestConfig(dict):
     wald_scale = 2
     wald_method = "bicubic"
     pan_method = None
+    use_physical_pan = True
+    pan_detector_index = 0
     transform = None
     norm_mode = 'shared_minmax'
     norm_scale = 1.0

@@ -288,3 +288,14 @@ def _load_image(
         if channel_sample_mode in {'fixed_per_sample', 'random_every_call', 'first_n'}:
             img = img[chosen, :, :]
     return img
+
+
+def _load_wald_triplet(path):
+    """读取离线Wald三元组，返回Dataset需要的lr/pan/hr。"""
+    path = Path(path)
+    mat = scipy.io.loadmat(path)
+    # 离线Wald数据由data_wald.py固定写入这三个key。
+    lr = np.asarray(mat["lr"], dtype=np.float32)
+    pan = np.asarray(mat["pan"], dtype=np.float32)
+    hr = np.asarray(mat["hr"], dtype=np.float32)
+    return lr, pan, hr

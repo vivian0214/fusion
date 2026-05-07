@@ -109,6 +109,10 @@ class Config(dict):
     # train_hr_dir = root_path+"data/cutdata/train"
     # val_hr_dir = root_path+"data/cutdata/val"
     filter_bank_dir = root_path / "data/filter_banks"
+    # 物理曲线：滤光片透过率为[9,L]，探测器响应为[2,L]，支持npz/npy/csv/txt。
+    filter_transmittance_path = root_path / "data/physics/filter_transmittance_9ch.npz"
+    detector_response_path = root_path / "data/physics/detector_responses.npz"
+    use_physics_conditioning = True
     read_func=staticmethod(partial(_load_image, need_channel=ms_channels,
                                    channel_sample_mode=channel_sample_mode,
                                    filter_bank_dir=filter_bank_dir))  # 读文件函数
@@ -116,6 +120,8 @@ class Config(dict):
     # wald参数
     use_wald=True  # 是否wald降采样生成
     pan_method = None
+    use_physical_pan = True
+    pan_detector_index = 0
     wald_scale=2  # 降采样比例
     wald_method='bicubic'
     # Wald 退化过程附加轻微散粒噪声（乘性）

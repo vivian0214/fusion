@@ -5,6 +5,7 @@ from torch.utils.data import Dataset,DataLoader
 import cv2
 import random
 from typing import Any, Callable, Dict, List, Optional, Tuple
+from myfunction.physics_functions import build_physical_pan_method
 
 class _PansharpeningDataset(Dataset):
     """全色锐化数据集，支持Wald协议"""
@@ -22,7 +23,11 @@ class _PansharpeningDataset(Dataset):
                  norm_scale: float,
                  noise_std_lr: float,
                  noise_std_pan: float,
-                 noise_train_only: bool) -> None:
+                 noise_train_only: bool,
+                 use_physical_pan: bool,
+                 filter_transmittance_path,
+                 detector_response_path,
+                 pan_detector_index: int) -> None:
         """
         data_list与read_func对应，hr、lr、pan，usewald时只需要hr
         Args:
@@ -41,7 +46,15 @@ class _PansharpeningDataset(Dataset):
         self.transform = transform
         self.training = training
         self.use_wald = use_wald
-        self.pan_method = pan_method
+        if use_physical_pan:
+            # Wald的PAN由滤光片透过率和指定探测器响应的重叠权重生成。
+            self.pan_method = build_physical_pan_method(
+                filter_transmittance_path,
+                detector_response_path,
+                pan_detector_index,
+            )
+        else:
+            self.pan_method = pan_method
         self.scale = scale
         self.wald_method = wald_method
         self.data_channel=data_channel
@@ -217,7 +230,11 @@ def get_train_loaders(config):
                                           norm_scale=config.norm_scale,
                                           noise_std_lr=config.noise_std_lr,
                                           noise_std_pan=config.noise_std_pan,
-                                          noise_train_only=config.noise_train_only)
+                                          noise_train_only=config.noise_train_only,
+                                          use_physical_pan=config.use_wald and config.use_physical_pan,
+                                          filter_transmittance_path=config.filter_transmittance_path,
+                                          detector_response_path=config.detector_response_path,
+                                          pan_detector_index=config.pan_detector_index)
     val_dataset = _PansharpeningDataset(data_list=val_data_list, read_func=config.read_func, scale=config.wald_scale,
                                         data_channel=config.ms_channels, transform=config.transform, training=False,
                                         use_wald=config.use_wald, wald_method=config.wald_method,
@@ -226,7 +243,11 @@ def get_train_loaders(config):
                                         norm_scale=config.norm_scale,
                                         noise_std_lr=config.noise_std_lr,
                                         noise_std_pan=config.noise_std_pan,
-                                        noise_train_only=config.noise_train_only)
+                                        noise_train_only=config.noise_train_only,
+                                        use_physical_pan=config.use_wald and config.use_physical_pan,
+                                        filter_transmittance_path=config.filter_transmittance_path,
+                                        detector_response_path=config.detector_response_path,
+                                        pan_detector_index=config.pan_detector_index)
 
     train_loader = DataLoader(
         train_dataset,
@@ -266,7 +287,11 @@ def get_test_loaders(config):
                                          norm_scale=config.norm_scale,
                                          noise_std_lr=config.noise_std_lr,
                                          noise_std_pan=config.noise_std_pan,
-                                         noise_train_only=config.noise_train_only)
+                                         noise_train_only=config.noise_train_only,
+                                         use_physical_pan=config.test_use_wald and config.use_physical_pan,
+                                         filter_transmittance_path=config.filter_transmittance_path,
+                                         detector_response_path=config.detector_response_path,
+                                         pan_detector_index=config.pan_detector_index)
 
     test_loader = DataLoader(
         test_dataset,

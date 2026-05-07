@@ -338,3 +338,21 @@ class PanFormerReconstructionHead(nn.Module):
 
     def forward(self, x):
         return self.head(x)
+
+
+class PhysicsConditioner(nn.Module):
+    def __init__(self, descriptor_dim, hidden_channels):
+        super().__init__()
+        self.net = nn.Sequential(
+            nn.Linear(descriptor_dim, hidden_channels),
+            nn.GELU(),
+            nn.Linear(hidden_channels, hidden_channels * 4),
+        )
+
+    def forward(self, descriptor, pan_feat, ms_feat):
+        # 物理曲线条件化：由滤光片/探测器响应生成PAN与MS特征的FiLM调制参数。
+        params = self.net(descriptor).view(1, -1, 1, 1)
+        pan_gamma, pan_beta, ms_gamma, ms_beta = params.chunk(4, dim=1)
+        pan_feat = pan_feat * (1.0 + pan_gamma) + pan_beta
+        ms_feat = ms_feat * (1.0 + ms_gamma) + ms_beta
+        return pan_feat, ms_feat

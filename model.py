@@ -2,7 +2,8 @@
 import torch
 import torch.nn as nn
 
-from modules import PanFormerReconstructionHead, SwinModule
+from modules import PanFormerReconstructionHead, PhysicsConditioner, SwinModule
+from myfunction.physics_functions import load_curve_matrix, physics_descriptor
 
 
 class PansharpeningNet(nn.Module):
@@ -18,6 +19,7 @@ class PansharpeningNet(nn.Module):
         self.cross_module = tuple(config.panformer_cross_module)
         self.cat_feat = tuple(config.panformer_cat_feat)
         self.output_clamp = bool(config.output_clamp)
+        self.use_physics_conditioning = bool(config.use_physics_conditioning)
 
         if config.wald_scale != 2:
             raise ValueError(f"PanFormer rewrite expects wald_scale=2, got {config.wald_scale}")
@@ -126,6 +128,13 @@ class PansharpeningNet(nn.Module):
 
         self.pan_encoder = nn.Sequential(*pan_encoder)
         self.ms_encoder = nn.Sequential(*ms_encoder)
+        if self.use_physics_conditioning:
+            # 物理信息入口：注册9通道滤光片透过率与两个探测器响应的压缩描述量。
+            filter_curves = load_curve_matrix(config.filter_transmittance_path, expected_rows=config.ms_channels)
+            detector_curves = load_curve_matrix(config.detector_response_path, expected_rows=2)
+            descriptor = torch.from_numpy(physics_descriptor(filter_curves, detector_curves))
+            self.register_buffer("physics_descriptor", descriptor)
+            self.physics_conditioner = PhysicsConditioner(descriptor.numel(), n_feats)
         self.cross_decoders = nn.ModuleDict()
         if "pan" in self.cross_module:
             self.cross_decoders["pan_cross_ms"] = nn.ModuleList(
@@ -181,6 +190,9 @@ class PansharpeningNet(nn.Module):
             raise ValueError(
                 f"PAN/MS encoded feature shapes must match, got {tuple(pan_feat.shape)} and {tuple(ms_feat.shape)}"
             )
+        if self.use_physics_conditioning:
+            descriptor = self.physics_descriptor.to(dtype=pan_feat.dtype)
+            pan_feat, ms_feat = self.physics_conditioner(descriptor, pan_feat, ms_feat)
 
         last_pan_feat = pan_feat
         last_ms_feat = ms_feat
